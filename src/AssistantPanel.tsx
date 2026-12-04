@@ -42,7 +42,8 @@ import ChatShellResult from "./ChatShellResult";
 import { classifyShell } from "./shellGuard";
 import { useShellAuto } from "./shellAuto";
 import { assistantSshMode, explainOutputAsk, fixLastErrorAsk, sshTerminalGuidance, summarizeSessionAsk, type QuickAsk } from "./sshAiPrompts";
-import { activeSshTabKey, connectedSshTabKeys, useSshTerminals } from "./sshTerminals";
+import { activeTerminalTabKey, connectedTerminalTabKeys, isTerminalConnected, isTerminalOpen, sendTerminalCommand, termRegistry, useSshTerminals } from "./sshTerminals";
+import { isLocalTabKey } from "./localTabs";
 import { SquareTerminal } from "lucide-react";
 import type { ChatShellRun } from "./chatTypes";
 import { parseBlocks, TextBlock } from "./MarkdownLite";
@@ -197,7 +198,7 @@ export default function AssistantPanel() {
     const target = dbTarget(s);
     // 終端機快照「可用」= 那個分頁還開著（可能已斷線）；「作用中」= 使用者現在就停在它上面。
     const term = useAssistant.getState().terminal;
-    const termOpen = !!term && !!useSshTerminals.getState().rt[term.tabKey];
+    const termOpen = !!term && isTerminalOpen(term.tabKey);
     return {
       connId: s.activeId,
       kind: s.connections.find((c) => c.id === s.activeId)?.kind ?? null,
@@ -206,7 +207,7 @@ export default function AssistantPanel() {
       uiLang: useLang.getState().lang,
       terminal: term,
       terminalOpen: termOpen,
-      terminalActive: termOpen && activeSshTabKey() === term!.tabKey,
+      terminalActive: termOpen && activeTerminalTabKey() === term!.tabKey,
     };
   };
 
@@ -273,7 +274,7 @@ export default function AssistantPanel() {
     const conn = s.connections.find((c) => c.id === s.activeId) ?? null;
     // 沒有資料庫連線但停在 SSH 終端機上：對話清單的副標改用主機名，才看得出這串在聊哪台機器。
     const term = useAssistant.getState().terminal;
-    const termName = !conn && term && activeSshTabKey() === term.tabKey ? (term.title || `${term.user}@${term.host}`) : null;
+    const termName = !conn && term && activeTerminalTabKey() === term.tabKey ? (term.title || `${term.user}@${term.host}`) : null;
     return updateConversation(a, activeConvId, (c) => ({
       ...c,
       // 執行結果只留前 30 列：整張結果表寫進 localStorage 會很快撞上配額，
@@ -1011,17 +1012,20 @@ export default function AssistantPanel() {
    * 開了好幾個又都不在前景 → 不猜，請使用者切過去（送錯台機器的代價太高）。
    */
   const shellTarget = (): string | null => {
-    const active = activeSshTabKey();
-    if (active && useSshTerminals.getState().rt[active]?.status === "connected") return active;
-    const keys = connectedSshTabKeys();
+    const active = activeTerminalTabKey();
+    if (active && isTerminalConnected(active)) return active;
+    const keys = connectedTerminalTabKeys().filter(isTerminalConnected);
     return keys.length === 1 ? keys[0] : null;
   };
 
   /** 把 bash 區塊放進終端機的指令列（附加，不送出、不分級——什麼都還沒執行）。 */
   const sendToCompose = (code: string, lang: string) => {
-    const key = shellTarget() ?? useStore.getState().sshTabs[0]?.key ?? null;
-    if (!key) { toast.info(t("請先開一個 SSH 終端機分頁")); return; }
-    useSshTerminals.getState().insertCompose(key, normalizeShellCode(code, lang));
+    const key = shellTarget() ?? useStore.getState().sshTabs[0]?.key ?? useStore.getState().localTabs[0]?.key ?? null;
+    if (!key) { toast.info(t("請先開一個終端機分頁")); return; }
+    const text = normalizeShellCode(code, lang);
+    // 本機終端機沒有 compose bar：把文字貼進 shell 輸入但不送出；SSH 用既有 compose。
+    if (isLocalTabKey(key)) termRegistry.get(key)?.insertText?.(text);
+    else useSshTerminals.getState().insertCompose(key, text);
     useStore.getState().setActiveTab(key);
     toast.success(t("已放進終端機指令列"));
   };
@@ -1038,7 +1042,9 @@ export default function AssistantPanel() {
     if (!cmd.trim()) { toast.info(t("沒有可執行的指令。")); return; }
     const rt = useSshTerminals.getState().rt[key];
     const host = rt ? `${rt.user}@${rt.host}` : "";
-    const title = useStore.getState().sshTabs.find((x) => x.key === key)?.title ?? host;
+    const title = useStore.getState().sshTabs.find((x) => x.key === key)?.title
+      ?? useStore.getState().localTabs.find((x) => x.key === key)?.title
+      ?? host;
     const cls = classifyShell(cmd);
     if (cls.level === "block") {
       toast.error(t("已擋下：{reasons}。請手動修改後再送。", { reasons: cls.reasons.join("、") }));
@@ -1054,7 +1060,9 @@ export default function AssistantPanel() {
     useStore.getState().setActiveTab(key);
     let result: ChatShellRun;
     try {
-      const r = await useSshTerminals.getState().sendCommand(key, cmd, { source: "ai" });
+      const r = isLocalTabKey(key)
+        ? await sendTerminalCommand(key, cmd, { source: "ai" })
+        : await useSshTerminals.getState().sendCommand(key, cmd, { source: "ai" });
       result = toChatShellRun(cmd, r, { tabKey: key, host }, null);
     } catch (e: any) {
       result = toChatShellRun(cmd, null, { tabKey: key, host }, e?.message ?? String(e));

@@ -8,6 +8,9 @@ import XtermView, { channelBytes, type XtermHandle } from "./ui/XtermView";
 import { Button } from "./ui/index";
 import { useT } from "./i18n";
 import type { LocalTab } from "./localTabs";
+import { sshTail, termRegistry } from "./sshTerminals";
+import { useAssistant } from "./assistant";
+import { utf8ToB64 } from "./sshBytes";
 
 type Status = "connecting" | "open" | "closed";
 
@@ -20,6 +23,7 @@ export default function LocalTerminalPane({ tab, active }: { tab: LocalTab; acti
   const termId = useRef<string | null>(null);
   const unlisten = useRef<(() => void) | null>(null);
   const gen = useRef(0);
+  const taps = useRef<Set<(bytes: Uint8Array) => void>>(new Set());
 
   const close = useCallback(() => {
     gen.current += 1;
@@ -28,7 +32,31 @@ export default function LocalTerminalPane({ tab, active }: { tab: LocalTab; acti
     const id = termId.current;
     termId.current = null;
     if (id) void api.localTermClose(id).catch(() => undefined);
-  }, []);
+    termRegistry.delete(tab.key);
+    if (useAssistant.getState().terminal?.tabKey === tab.key) useAssistant.getState().publishTerminal(null);
+  }, [tab.key]);
+
+  const publish = useCallback(() => {
+    const term = xt.current?.term;
+    if (!term) return;
+    const tail = sshTail(tab.key);
+    useAssistant.getState().publishTerminal({
+      tabKey: tab.key,
+      termId: termId.current,
+      title: tab.title,
+      host: "localhost",
+      user: "",
+      connId: null,
+      status: statusRef.current === "open" ? "connected" : statusRef.current === "connecting" ? "connecting" : "disconnected",
+      os: /windows|powershell|cmd/i.test(tail) ? "Windows" : undefined,
+      shell: undefined,
+      cwd: null,
+      lastCommand: null,
+      lastOutput: null,
+      tail,
+      updatedAt: Date.now(),
+    });
+  }, [tab.key, tab.title]);
 
   const open = useCallback(async () => {
     close();
@@ -39,7 +67,13 @@ export default function LocalTerminalPane({ tab, active }: { tab: LocalTab; acti
     h.fit();
     setStatus("connecting");
     const ch = new Channel<ArrayBuffer>();
-    ch.onmessage = (m) => { if (gen.current === g) term.write(channelBytes(m)); };
+    ch.onmessage = (m) => {
+      if (gen.current !== g) return;
+      const bytes = channelBytes(m);
+      term.write(bytes);
+      for (const fn of taps.current) fn(bytes);
+      publish();
+    };
     try {
       const id = await api.localTermOpen(term.cols, term.rows, ch);
       if (gen.current !== g) {
@@ -48,6 +82,21 @@ export default function LocalTerminalPane({ tab, active }: { tab: LocalTab; acti
       }
       termId.current = id;
       setStatus("open");
+      // 讓 AI 助手能讀畫面尾段（@term）、送指令（送到終端機 / 執行並回饋）。
+      termRegistry.set(tab.key, {
+        term,
+        sendLine: async (line: string) => {
+          const tid = termId.current;
+          if (!tid || statusRef.current !== "open") throw new Error(t("本機終端機尚未連線"));
+          await api.localTermSendLine(tid, line);
+        },
+        atSecretPrompt: () => false,
+        tapData: (fn: (bytes: Uint8Array) => void) => { taps.current.add(fn); return () => { taps.current.delete(fn); }; },
+        focus: () => term.focus(),
+        reconnect: () => { void open(); },
+        insertText: (text: string) => { const tid = termId.current; if (tid) void api.localTermWrite(tid, utf8ToB64(text)).catch(() => undefined); },
+      });
+      publish();
       if (active) term.focus();
       const un = await onLocalTermExit(id, () => {
         if (gen.current !== g) return;
@@ -62,7 +111,7 @@ export default function LocalTerminalPane({ tab, active }: { tab: LocalTab; acti
       setStatus("closed");
       term.write(`\r\n\x1b[91m${e?.message ?? String(e)}\x1b[0m\r\n`);
     }
-  }, [active, close, t]);
+  }, [active, close, t, publish, tab.key]);
 
   // 分頁被移出 store → 元件卸載 → 一定要關掉後端的 shell，不然會留孤兒行程。
   useEffect(() => close, [close]);

@@ -35,10 +35,11 @@ fn size_of(cols: u32, rows: u32) -> PtySize {
     }
 }
 
-/// 預設 shell：跟使用者在系統終端機看到的一致。跨平台：
+/// 預設 shell：跨平台。
 /// - `DBKIT_SHELL` 可覆寫任何平台（驗證存在 / 裸命令名）。
-/// - Windows：`COMSPEC`（cmd.exe），不存在退回 `cmd.exe`。
-/// - macOS：`$SHELL`（GUI 啟動 app 時可能沒設，仍會讀 /etc/passwd），退回 `/bin/zsh` → `/bin/bash` → `/bin/sh`。
+/// - **Windows 以 PowerShell 為主**：優先 PowerShell 7 `pwsh.exe`，再 Windows PowerShell `powershell.exe`
+///   （`%SystemRoot%\System32\WindowsPowerShell\v1.0\` / PATH），都沒有才退回 `COMSPEC`（cmd.exe）。
+/// - macOS：`$SHELL`（GUI 啟動 app 時可能沒設），退回 `/bin/zsh` → `/bin/bash` → `/bin/sh`。
 /// - Linux / 其他 Unix：`$SHELL`，退回 `/bin/bash` → `/bin/sh`。
 fn default_shell() -> String {
     if let Some(s) = shell_env("DBKIT_SHELL") {
@@ -46,6 +47,12 @@ fn default_shell() -> String {
     }
     #[cfg(windows)]
     {
+        if let Some(pwsh) = find_windows_shell("pwsh.exe") {
+            return pwsh;
+        }
+        if let Some(ps) = find_windows_shell("powershell.exe") {
+            return ps;
+        }
         shell_env("COMSPEC").unwrap_or_else(|| "cmd.exe".to_string())
     }
     #[cfg(not(windows))]
@@ -63,6 +70,42 @@ fn default_shell() -> String {
             .unwrap_or(&"/bin/sh")
             .to_string()
     }
+}
+
+/// 在 PATH / System32 找 `pwsh.exe` / `powershell.exe`。
+#[cfg(windows)]
+fn find_windows_shell(exe: &str) -> Option<String> {
+    if let Ok(path) = std::env::var("PATH") {
+        for dir in path.split(';') {
+            let dir = dir.trim();
+            if dir.is_empty() {
+                continue;
+            }
+            let cand = std::path::Path::new(dir).join(exe);
+            if cand.is_file() {
+                return Some(cand.to_string_lossy().to_string());
+            }
+        }
+    }
+    if exe.eq_ignore_ascii_case("powershell.exe") {
+        let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
+        let ps = std::path::Path::new(&root)
+            .join("System32")
+            .join("WindowsPowerShell")
+            .join("v1.0")
+            .join("powershell.exe");
+        if ps.is_file() {
+            return Some(ps.to_string_lossy().to_string());
+        }
+    }
+    None
+}
+
+/// PowerShell 啟動：不顯示 logo、保持互動，並把主控台輸入/輸出 + `$OutputEncoding` 設為 UTF-8。
+#[cfg(windows)]
+fn is_powershell(shell: &str) -> bool {
+    let s = shell.to_lowercase();
+    s.ends_with("pwsh.exe") || s.ends_with("powershell.exe") || s.ends_with("pwsh") || s.ends_with("powershell")
 }
 
 /// 讀環境變數當 shell：空白略過；路徑含分隔符就要確認存在；裸命令名（cmd.exe / zsh）交給 PATH 解析。
@@ -99,11 +142,25 @@ impl LocalTerm {
             .openpty(size_of(cols, rows))
             .map_err(|e| AppError::LocalTerminal(tf!("開啟本機終端機失敗：{e}", e = e)))?;
         let shell = default_shell();
-        let mut cmd = CommandBuilder::new(shell);
+        let mut cmd = CommandBuilder::new(shell.clone());
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
         #[cfg(windows)]
-        cmd.env("CLICOLOR_FORCE", "1");
+        {
+            cmd.env("CLICOLOR_FORCE", "1");
+            cmd.env("POWERSHELL_TELEMETRY_OPTOUT", "1");
+            if is_powershell(&shell) {
+                cmd.arg("-NoLogo");
+                cmd.arg("-NoExit");
+                cmd.arg("-Command");
+                cmd.arg(
+                    "[Console]::InputEncoding=[System.Text.Encoding]::UTF8; \
+                     [Console]::OutputEncoding=[System.Text.Encoding]::UTF8; \
+                     $OutputEncoding=[System.Text.Encoding]::UTF8; \
+                     $env:TERM='xterm-256color'",
+                );
+            }
+        }
         if let Some(home) = dirs::home_dir() {
             cmd.cwd(home);
         }

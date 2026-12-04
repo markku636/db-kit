@@ -33,6 +33,8 @@ interface Props {
   onPickFtp?: () => void;
   /** 同上，「遠端主機 → RDP / VNC / RustDesk」：呼叫端改開遠端桌面主機對話框（預選協定）。 */
   onPickRemoteDesktop?: (p: RdProtocol) => void;
+  /** 「本機終端機」：不建立連線，直接開本機 shell 分頁（Windows / Linux / macOS）。 */
+  onPickLocalTerminal?: () => void;
 }
 
 const RD_CARDS: { p: RdProtocol; label: string }[] = [
@@ -41,7 +43,7 @@ const RD_CARDS: { p: RdProtocol; label: string }[] = [
   { p: "rustdesk", label: "RustDesk" },
 ];
 
-export default function KindPicker({ value, onChange, collapsed, onExpand, onPickSsh, onPickFtp, onPickRemoteDesktop }: Props) {
+export default function KindPicker({ value, onChange, collapsed, onExpand, onPickSsh, onPickFtp, onPickRemoteDesktop, onPickLocalTerminal }: Props) {
   const t = useT();
   if (collapsed) {
     const m = KIND_META[value];
@@ -95,11 +97,12 @@ export default function KindPicker({ value, onChange, collapsed, onExpand, onPic
           </div>
         );
       })}
-      {(onPickSsh || onPickFtp || onPickRemoteDesktop) && (
+      {(onPickSsh || onPickFtp || onPickRemoteDesktop || onPickLocalTerminal) && (
         <div>
-          <div className="text-[11px] uppercase tracking-wide text-fg/40 mb-1.5">{t("遠端主機")}</div>
+          <div className="text-[11px] uppercase tracking-wide text-fg/40 mb-1.5">{onPickLocalTerminal ? t("遠端主機 / 本機終端機") : t("遠端主機")}</div>
           <div className="grid gap-2.5"
-            style={{ gridTemplateColumns: `repeat(${Math.min((onPickSsh ? 1 : 0) + (onPickFtp ? 1 : 0) + (onPickRemoteDesktop ? RD_CARDS.length : 0), MAX_COLS)}, ${CARD_W}px)` }}>
+            style={{ gridTemplateColumns: `repeat(${Math.min((onPickSsh ? 1 : 0) + (onPickFtp ? 1 : 0) + (onPickRemoteDesktop ? RD_CARDS.length : 0) + (onPickLocalTerminal ? 1 : 0), MAX_COLS)}, ${CARD_W}px)` }}>
+            {onPickLocalTerminal && <KindCard label={t("本機終端機")} icon={SquareTerminal} color="#0ea5e9" active={false} onClick={onPickLocalTerminal} />}
             {onPickSsh && <KindCard label="SSH / SFTP" icon={SquareTerminal} color={SSH_COLOR} active={false} onClick={onPickSsh} />}
             {onPickFtp && <KindCard label="FTP / FTPS" icon={FolderOpen} color={SSH_COLOR} active={false} onClick={onPickFtp} />}
             {onPickRemoteDesktop && RD_CARDS.map(({ p, label }) => (

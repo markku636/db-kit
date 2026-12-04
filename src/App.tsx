@@ -616,6 +616,7 @@ export default function App() {
           onClose={() => setDialog(null)}
           onNewSsh={(prefill) => { setDialog(null); setSshDialog({ initial: null, folderId: null, prefill }); }}
           onNewRemoteDesktop={(prefill, protocol) => { setDialog(null); setRdDialog({ initial: null, folderId: null, protocol, prefill }); }}
+          onNewLocalTerminal={() => { setDialog(null); useStore.getState().openLocalTab({ title: t("本機終端機") }); }}
           onSaved={async (c) => {
             try {
               await api.saveConnection(c);

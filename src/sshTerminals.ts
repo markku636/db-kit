@@ -9,6 +9,7 @@ import { api } from "./api";
 import { t } from "./i18n";
 import { useStore } from "./store";
 import { isSshTabKey } from "./sshTabs";
+import { isLocalTabKey } from "./localTabs";
 import type { SshStatus } from "./sshTypes";
 import { createOutputCapture } from "./sshCapture";
 import type { SshOpSource } from "./sshOpLog";
@@ -52,6 +53,8 @@ export interface TermRegistryEntry {
   tapData: (fn: (bytes: Uint8Array) => void) => () => void;
   focus: () => void;
   reconnect: () => void;
+  /** 不送出、只把文字貼進終端輸入（AI「送到終端機」用；本機終端沒有 compose bar）。 */
+  insertText?: (text: string) => void;
 }
 export const termRegistry = new Map<string, TermRegistryEntry>();
 
@@ -158,6 +161,24 @@ export function activeSshTabKey(): string | null {
   return isSshTabKey(k) ? k : null;
 }
 
+/** 目前作用中的終端機分頁：SSH 或本機終端機。 */
+export function activeTerminalTabKey(): string | null {
+  const k = useStore.getState().activeTabKey;
+  return isSshTabKey(k) || isLocalTabKey(k) ? k : null;
+}
+
+/** 分頁是否還開著且可用於 AI（SSH rt 存在，或本機分頁存在）。 */
+export function isTerminalOpen(tabKey: string): boolean {
+  if (isSshTabKey(tabKey)) return !!useSshTerminals.getState().rt[tabKey];
+  if (isLocalTabKey(tabKey)) return useStore.getState().localTabs.some((t) => t.key === tabKey);
+  return false;
+}
+
+/** 已連線/開著的終端機分頁鍵清單（SSH + 本機）。 */
+export function connectedTerminalTabKeys(): string[] {
+  return [...connectedSshTabKeys(), ...useStore.getState().localTabs.map((t) => t.key)];
+}
+
 export function isSshOpen(tabKey: string): boolean {
   return useSshTerminals.getState().rt[tabKey]?.status === "connected";
 }
@@ -166,6 +187,12 @@ export function isSshOpen(tabKey: string): boolean {
 export function connectedSshTabKeys(): string[] {
   const rt = useSshTerminals.getState().rt;
   return useStore.getState().sshTabs.map((t) => t.key).filter((k) => rt[k]?.status === "connected");
+}
+
+/** 終端機可接指令：SSH 已 connected；本機分頁在且其 shell 在 `termRegistry` 裡。 */
+export function isTerminalConnected(tabKey: string): boolean {
+  if (isLocalTabKey(tabKey)) return isTerminalOpen(tabKey) && termRegistry.has(tabKey);
+  return useSshTerminals.getState().rt[tabKey]?.status === "connected";
 }
 
 /**
@@ -188,6 +215,46 @@ export function sshTail(tabKey: string, lines = 200): string {
   }
   while (out.length && !out[out.length - 1].trim()) out.pop();
   return out.slice(-lines).join("\n");
+}
+
+/**
+ * 送一行指令並擷取輸出直到閒置。SSH 與本機終端共用同一套 `termRegistry` + `createOutputCapture`。
+ * 本機分頁不檢查 SSH rt，只要 `termRegistry` 有就送。
+ */
+export async function sendTerminalCommand(
+  tabKey: string,
+  line: string,
+  opts?: { idleMs?: number; maxMs?: number; maxBytes?: number; source?: SshOpSource },
+): Promise<CaptureResult> {
+  const reg = termRegistry.get(tabKey);
+  if (!reg) throw new Error(t("終端機尚未連線"));
+  if (isLocalTabKey(tabKey)) {
+    if (!isTerminalOpen(tabKey)) throw new Error(t("終端機尚未連線"));
+  } else if (!isTerminalConnected(tabKey)) {
+    throw new Error(t("終端機尚未連線"));
+  }
+  const normalized = line.replace(/\r\n?/g, "\n").replace(/\n+$/, "").replace(/\n/g, "\r");
+  const firstLine = normalized.split("\r")[0] ?? normalized;
+  const cap = createOutputCapture({
+    idleMs: opts?.idleMs ?? 300,
+    maxMs: opts?.maxMs ?? 8000,
+    maxBytes: opts?.maxBytes ?? 8192,
+    echo: firstLine,
+  });
+  const untap = reg.tapData((b) => cap.push(b));
+  try {
+    await reg.sendLine(normalized, opts?.source ?? "compose");
+    const r = await cap.promise;
+    if (!isLocalTabKey(tabKey)) {
+      useSshTerminals.getState().patch(tabKey, { lastCommand: line, lastOutput: r.output });
+    }
+    return r;
+  } catch (e) {
+    cap.cancel();
+    throw e;
+  } finally {
+    untap();
+  }
 }
 
 /** 取消某分頁所有等待中的動作並釋放後端資源（分頁關閉時由 pane 呼叫）。 */
