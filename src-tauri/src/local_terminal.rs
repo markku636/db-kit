@@ -35,21 +35,48 @@ fn size_of(cols: u32, rows: u32) -> PtySize {
     }
 }
 
-/// 預設 shell：跟使用者在系統終端機看到的一致（Windows cmd / Unix $SHELL）。
-fn shell_command() -> (String, Vec<String>) {
+/// 預設 shell：跟使用者在系統終端機看到的一致。跨平台：
+/// - `DBKIT_SHELL` 可覆寫任何平台（驗證存在 / 裸命令名）。
+/// - Windows：`COMSPEC`（cmd.exe），不存在退回 `cmd.exe`。
+/// - macOS：`$SHELL`（GUI 啟動 app 時可能沒設，仍會讀 /etc/passwd），退回 `/bin/zsh` → `/bin/bash` → `/bin/sh`。
+/// - Linux / 其他 Unix：`$SHELL`，退回 `/bin/bash` → `/bin/sh`。
+fn default_shell() -> String {
+    if let Some(s) = shell_env("DBKIT_SHELL") {
+        return s;
+    }
     #[cfg(windows)]
     {
-        let comspec = std::env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".into());
-        (comspec, Vec::new())
+        shell_env("COMSPEC").unwrap_or_else(|| "cmd.exe".to_string())
     }
     #[cfg(not(windows))]
     {
-        let shell = std::env::var("SHELL")
-            .ok()
-            .filter(|s| !s.trim().is_empty() && std::path::Path::new(s).exists())
-            .unwrap_or_else(|| "/bin/sh".to_string());
-        (shell, Vec::new())
+        if let Some(s) = shell_env("SHELL") {
+            return s;
+        }
+        #[cfg(target_os = "macos")]
+        let fallbacks = ["/bin/zsh", "/bin/bash", "/bin/sh"];
+        #[cfg(not(target_os = "macos"))]
+        let fallbacks = ["/bin/bash", "/bin/sh"];
+        fallbacks
+            .iter()
+            .find(|p| std::path::Path::new(p).exists())
+            .unwrap_or(&"/bin/sh")
+            .to_string()
     }
+}
+
+/// 讀環境變數當 shell：空白略過；路徑含分隔符就要確認存在；裸命令名（cmd.exe / zsh）交給 PATH 解析。
+fn shell_env(key: &str) -> Option<String> {
+    let v = std::env::var(key).ok()?;
+    let v = v.trim().to_string();
+    if v.is_empty() {
+        return None;
+    }
+    let looks_like_path = v.contains('\\') || v.contains('/');
+    if !looks_like_path || std::path::Path::new(&v).exists() {
+        return Some(v);
+    }
+    None
 }
 
 /// 一條活著的本機 PTY。包 Arc 給 command 共用；所有方法都是 `&self`。
@@ -71,12 +98,12 @@ impl LocalTerm {
         let mut pair = pty
             .openpty(size_of(cols, rows))
             .map_err(|e| AppError::LocalTerminal(tf!("開啟本機終端機失敗：{e}", e = e)))?;
-        let (shell, args) = shell_command();
+        let shell = default_shell();
         let mut cmd = CommandBuilder::new(shell);
-        for a in args {
-            cmd.arg(a);
-        }
         cmd.env("TERM", "xterm-256color");
+        cmd.env("COLORTERM", "truecolor");
+        #[cfg(windows)]
+        cmd.env("CLICOLOR_FORCE", "1");
         if let Some(home) = dirs::home_dir() {
             cmd.cwd(home);
         }
