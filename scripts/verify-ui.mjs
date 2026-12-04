@@ -189,6 +189,8 @@ const CASE_FX = {
   "rd-rustdesk-keyboard": { RD_SESSIONS: FX.RD_SESSIONS_DEMO },
   "rd-rustdesk-files": { RD_SESSIONS: FX.RD_SESSIONS_DEMO },
   "rd-rustdesk-display": { RD_SESSIONS: FX.RD_SESSIONS_DEMO },
+  "local-terminal": { STORAGE_SEED: SSH_STORAGE_SEED },
+  "update-dialog-cancel": { GITHUB_RELEASE: FX_RELEASE },
   "update-dialog-install": { GITHUB_RELEASE: FX_RELEASE },
   "update-dialog-linux": { GITHUB_RELEASE: FX_RELEASE },
   "update-dialog-linux-password": { GITHUB_RELEASE: FX_RELEASE },
@@ -250,7 +252,7 @@ async function selfInstallUpdate(page, support) {
   const installing = page.locator("[data-update-installing]");
   await installing.waitFor({ timeout: 5000 }).catch(() => {});
   const installingText = (await installing.textContent().catch(() => "")) ?? "";
-  check(`${support.kind}：安裝中不能按「稍後」`, await page.getByRole("button", { name: "稍後", exact: true }).isDisabled().catch(() => false));
+  check(`${support.kind}：安裝中不能按「稍後」`, await page.locator("[data-update-later]").isDisabled().catch(() => false));
   const done = page.locator("[data-update-launching]");
   await done.waitFor({ timeout: 5000 }).catch(() => {});
   const doneText = (await done.textContent().catch(() => "")) ?? "";
@@ -2364,6 +2366,51 @@ const CASES = {
     check("對方按了接受 → 連上、等待對話框收掉", (await page.locator("[data-rd-overlay]").count()) === 0 && (await waiting.count()) === 0);
   },
 
+  // 本機終端機（#13）：不必有 SSH 主機 / 資料庫連線就能開 shell，打字進得去，關分頁會清掉。
+  async "local-terminal"(page) {
+    await page.getByTestId("new-local-tab").click();
+    const tab = page.locator("[data-local-tab]");
+    await tab.waitFor({ timeout: 3000 });
+    check("分頁列出本機終端機", (await tab.count()) === 1 && (await tab.textContent()).includes("本機終端機"));
+    await page.locator(".xterm-rows").getByText("db-kit@localhost:~$", { exact: false }).first().waitFor({ timeout: 3000 });
+    await page.keyboard.type("echo hi");
+    await page.keyboard.press("Enter");
+    await sleep(100);
+    check("打字與 Enter 送到本機 shell", await page.evaluate(() => JSON.stringify(window.__DBKIT_LOCAL_WRITES__) === "[\"echo hi\"]"));
+    await tab.getByRole("button", { name: /關閉分頁/ }).click();
+    check("關掉分頁後分頁列清空", (await page.locator("[data-local-tab]").count()) === 0);
+    check("沒有未實作的 command", await page.evaluate(() => window.__DBKIT_UNKNOWN__.length === 0),
+      await page.evaluate(() => window.__DBKIT_UNKNOWN__.join(",")));
+  },
+
+  // 下載中按 X 真的能取消（#12）：先用慢速下載讓確認框有時間出現，再用 → + Enter 選「取消下載」
+  //（同時驗 #14：對話框自己接鍵盤，不必拿滑鼠點）。取消後不安裝、不關 App、不顯示錯誤。
+  async "update-dialog-cancel"(page) {
+    await page.evaluate(() => {
+      window.__DBKIT_UPDATE_SUPPORT__ = { kind: "nsis", password: false };
+      window.__DBKIT_UPDATE_SLOW__ = true;
+    });
+    await page.getByRole("button", { name: "關於", exact: true }).click();
+    await page.getByRole("button", { name: "檢查更新", exact: true }).click();
+    const found = page.getByText("有新版 v9.9.9，點擊更新", { exact: true });
+    await found.waitFor({ timeout: 5000 }).catch(() => {});
+    await found.click();
+    await page.locator("[data-update-install]").click();
+    await page.locator("[data-update-progress]").waitFor({ timeout: 3000 });
+    await page.locator('[role="dialog"]').getByRole("button", { name: "關閉", exact: true }).click();
+    const confirm = page.getByText("正在下載更新，確定要取消嗎？", { exact: true });
+    await confirm.waitFor({ timeout: 3000 });
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("Enter");
+    await page.locator("[data-update-current]").waitFor({ state: "detached", timeout: 3000 });
+    check("取消下載後更新對話框關掉、沒顯示錯誤", (await page.locator("[data-update-error]").count()) === 0
+      && (await page.locator("[data-update-launching]").count()) === 0);
+    check("後端收到 update_cancel（只一次）", await page.evaluate(() => window.__DBKIT_UPDATE_CANCELS__ === 1));
+    check("取消後沒有真的安裝", await page.evaluate(() => window.__DBKIT_UPDATE_INSTALLS__.length === 1));
+    check("沒有未實作的 command", await page.evaluate(() => window.__DBKIT_UNKNOWN__.length === 0),
+      await page.evaluate(() => window.__DBKIT_UNKNOWN__.join(",")));
+  },
+
   // 自動更新（NSIS 安裝的 Windows 版）：「關於」檢查到新版 → 更新對話框列出更新內容 →「立即更新」顯示下載進度、
   // 後端拿到的是那個版本 → 告知 App 會關閉並在裝完後重開。
   async "update-dialog-install"(page) {
@@ -2388,7 +2435,9 @@ const CASES = {
     const progress = page.locator("[data-update-progress]");
     await progress.waitFor({ timeout: 3000 }).catch(() => {});
     check("下載時顯示進度（MB）", ((await progress.textContent().catch(() => "")) ?? "").includes("MB"));
-    check("下載中不能按「稍後」", await page.getByRole("button", { name: "稍後", exact: true }).isDisabled().catch(() => false));
+    check("下載中可取消（「稍後」變成「取消下載」且可按）",
+      (await page.locator("[data-update-later]").textContent().catch(() => "")) === "取消下載"
+      && !(await page.locator("[data-update-later]").isDisabled().catch(() => true)));
     const done = page.locator("[data-update-launching]");
     await done.waitFor({ timeout: 5000 }).catch(() => {});
     check("裝好前告知 App 會關閉、裝完自動重開", ((await done.textContent().catch(() => "")) ?? "").includes("重新開啟"));

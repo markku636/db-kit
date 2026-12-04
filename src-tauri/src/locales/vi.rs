@@ -17,6 +17,15 @@ pub fn lookup(zh: &str) -> Option<&'static str> {
         "不支援的資料庫種類：{detail}" => "Loại cơ sở dữ liệu không được hỗ trợ: {detail}",
         "連線池已耗盡或關閉" => "Connection pool đã cạn hoặc đã đóng",
         "儲存錯誤：{detail}" => "Lỗi lưu trữ: {detail}",
+        "本機終端機錯誤：{detail}" => "Lỗi terminal cục bộ: {detail}",
+        "開啟本機終端機失敗：{e}" => "Không mở được terminal cục bộ: {e}",
+        "啟動本機 shell 失敗：{e}" => "Không khởi động được shell cục bộ: {e}",
+        "讀取本機終端機失敗：{e}" => "Không đọc được terminal cục bộ: {e}",
+        "寫入本機終端機失敗：{e}" => "Không ghi được vào terminal cục bộ: {e}",
+        "調整本機終端機大小失敗：{e}" => "Không đổi được kích thước terminal cục bộ: {e}",
+        "本機終端機已關閉" => "Terminal cục bộ đã được đóng",
+        "本機終端機開得太多了，請先關掉幾個分頁" => "Có quá nhiều terminal cục bộ; vui lòng đóng bớt vài tab",
+        "本機終端機不存在" => "Terminal cục bộ không tồn tại",
         "SSH 通道錯誤：{detail}" => "Lỗi đường hầm SSH: {detail}",
         "查詢逾時（{ms} ms）；伺服器端查詢可能仍在執行，可從行程清單手動終止" => {
             "Truy vấn quá hạn sau {ms} ms; truy vấn phía máy chủ có thể vẫn đang chạy, có thể kết thúc thủ công từ danh sách tiến trình"

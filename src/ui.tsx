@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { create } from "zustand";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { t, useT } from "./i18n";
 import { writeClipboardText } from "./clipboard";
+import { cycleConfirmFocus, defaultConfirmFocusIndex } from "./ui/confirmKeys";
 
 // 對話框共用：按 Esc 關閉（onClose 以 ref 保持穩定，listener 只掛一次）。
 export function useEscToClose(onClose: () => void) {
@@ -52,14 +53,20 @@ export interface Toast {
 }
 
 interface ConfirmReq {
+  id: number;
   message: string;
   title?: string;
   danger?: boolean;
   confirmText?: string;
   /** 第三個按鈕（uiChoose），按下回 "alt"。 */
   altText?: string;
+  /** 開對話框前的位置（通常是終端機 textarea）：關掉後把焦點還回去。 */
+  returnFocus?: HTMLElement | null;
   resolve: (ok: boolean | "alt") => void;
 }
+
+/** 呼叫端只要給內容；id / returnFocus 由 store 補上。 */
+type ConfirmRequest = Omit<ConfirmReq, "id" | "returnFocus">;
 
 interface PromptReq {
   message: string;
@@ -76,13 +83,14 @@ interface UiStore {
   promptReq: PromptReq | null;
   pushToast: (kind: Toast["kind"], text: string) => void;
   dismissToast: (id: number) => void;
-  requestConfirm: (req: ConfirmReq) => void;
+  requestConfirm: (req: ConfirmRequest) => void;
   resolveConfirm: (ok: boolean | "alt") => void;
   requestPrompt: (req: PromptReq) => void;
   resolvePrompt: (value: string | null) => void;
 }
 
 let toastSeq = 1;
+let confirmSeq = 1;
 
 export const useUi = create<UiStore>((set, get) => ({
   toasts: [],
@@ -99,7 +107,14 @@ export const useUi = create<UiStore>((set, get) => ({
   requestConfirm: (req) => {
     const prev = get().confirmReq;
     if (prev) prev.resolve(false);
-    set({ confirmReq: req });
+    set({
+      confirmReq: {
+        ...req,
+        id: confirmSeq++,
+        // 從終端機貼上多行時焦點還在 xterm 的 textarea：記下來，對話框關掉後還給它。
+        returnFocus: typeof document === "undefined" ? null : (document.activeElement as HTMLElement | null),
+      },
+    });
   },
   resolveConfirm: (ok) => {
     const req = get().confirmReq;
@@ -117,6 +132,12 @@ export const useUi = create<UiStore>((set, get) => ({
     req?.resolve(value);
   },
 }));
+
+/** 確認 / 輸入對話框開著時，終端機不要再把 Enter / 方向鍵送進 shell。 */
+export function isUiDialogOpen(): boolean {
+  const s = useUi.getState();
+  return !!s.confirmReq || !!s.promptReq;
+}
 
 export const toast = {
   success: (text: string) => useUi.getState().pushToast("success", text),
@@ -271,53 +292,107 @@ export function UiHost() {
       </div>
 
       {confirmReq && (
-        <div
-          className="fixed inset-0 bg-black/40 backdrop-blur-sm flex items-center justify-center z-[110]"
-          onClick={() => resolveConfirm(false)}
-        >
-          <div
-            className="bg-elevated w-[380px] max-w-[92vw] rounded-lg border border-fg/10 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="px-5 py-3 border-b border-fg/10 font-medium text-sm">
-              {confirmReq.title ?? t("確認")}
-            </div>
-            <div className="p-5 text-sm text-fg/80 whitespace-pre-wrap break-words">
-              {confirmReq.message}
-            </div>
-            <div className="px-5 py-3 border-t border-fg/10 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => resolveConfirm(false)}
-                className="px-3 py-1.5 text-sm rounded border border-fg/15 hover:bg-fg/5"
-              >
-                {t("取消")}
-              </button>
-              {confirmReq.altText && (
-                <button
-                  type="button"
-                  onClick={() => resolveConfirm("alt")}
-                  className="px-3 py-1.5 text-sm rounded border border-fg/15 hover:bg-fg/5"
-                >
-                  {confirmReq.altText}
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => resolveConfirm(true)}
-                className={`px-3 py-1.5 text-sm rounded text-white ${
-                  confirmReq.danger ? "bg-danger hover:bg-danger/90" : "bg-accent hover:bg-accent/90"
-                }`}
-              >
-                {confirmReq.confirmText ?? t("確定")}
-              </button>
-            </div>
-          </div>
-        </div>
+        <ConfirmDialog key={confirmReq.id} req={confirmReq} resolve={resolveConfirm} />
       )}
 
       {promptReq && <PromptDialog key={promptReq.message + (promptReq.title ?? "")} />}
     </>
+  );
+}
+
+/**
+ * 樣式化 confirm / choose 對話框。
+ * 以前只是幾個沒有 autoFocus 的 <button>：從終端機貼上多行時焦點還在 xterm 的 textarea，
+ * 按 Enter / 左右鍵都在敲 shell，只能拿滑鼠點。現在掛載時把焦點帶進來，左右鍵換按鈕、
+ * Enter 按下聚焦的按鈕，關掉後把焦點還給原來的位置。Esc 由 UiHost 的 capture handler 處理。
+ */
+function ConfirmDialog({ req, resolve }: { req: ConfirmReq; resolve: (ok: boolean | "alt") => void }) {
+  const t = useT();
+  const buttons = useRef<(HTMLButtonElement | null)[]>([]);
+  useModalCount(); // 讓全域快速鍵（分頁切換等）在對話框開著時讓路
+  useEffect(() => () => {
+    const prev = req.returnFocus;
+    if (prev?.isConnected) prev.focus();
+  }, [req.returnFocus]);
+
+  const count = req.altText ? 3 : 2;
+  const defaultIndex = defaultConfirmFocusIndex(!!req.danger, count);
+  const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    const els = buttons.current.filter((b): b is HTMLButtonElement => !!b);
+    if (els.length === 0) return;
+    if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      e.preventDefault();
+      e.stopPropagation();
+      const cur = Math.max(0, els.indexOf(document.activeElement as HTMLButtonElement));
+      els[cycleConfirmFocus(cur, els.length, e.key)].focus();
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      e.stopPropagation();
+      const act = document.activeElement as HTMLElement;
+      (els.includes(act as HTMLButtonElement) ? act : els[els.length - 1]).click();
+    } else if (e.key === "Tab") {
+      const first = els[0];
+      const last = els[els.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    }
+  };
+  const secondary = "px-3 py-1.5 text-sm rounded border border-fg/15 hover:bg-fg/5 focus:outline-none focus:ring-2 focus:ring-accent/50";
+
+  return (
+    <div
+      className="fixed inset-0 bg-black/40 backdrop-blur-sm flex items-center justify-center z-[110]"
+      onClick={() => resolve(false)}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={req.title ?? t("確認")}
+        className="bg-elevated w-[380px] max-w-[92vw] rounded-lg border border-fg/10 shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+        onKeyDown={onKeyDown}
+      >
+        <div className="px-5 py-3 border-b border-fg/10 font-medium text-sm">
+          {req.title ?? t("確認")}
+        </div>
+        <div className="p-5 text-sm text-fg/80 whitespace-pre-wrap break-words">
+          {req.message}
+        </div>
+        <div className="px-5 py-3 border-t border-fg/10 flex justify-end gap-2">
+          <button
+            ref={(el) => { buttons.current[0] = el; }}
+            type="button"
+            autoFocus={defaultIndex === 0}
+            onClick={() => resolve(false)}
+            className={secondary}
+          >
+            {t("取消")}
+          </button>
+          {req.altText && (
+            <button
+              ref={(el) => { buttons.current[1] = el; }}
+              type="button"
+              autoFocus={defaultIndex === 1}
+              onClick={() => resolve("alt")}
+              className={secondary}
+            >
+              {req.altText}
+            </button>
+          )}
+          <button
+            ref={(el) => { buttons.current[count - 1] = el; }}
+            type="button"
+            autoFocus={defaultIndex === count - 1}
+            onClick={() => resolve(true)}
+            className={`px-3 py-1.5 text-sm rounded text-white focus:outline-none focus:ring-2 focus:ring-accent/50 ${
+              req.danger ? "bg-danger hover:bg-danger/90" : "bg-accent hover:bg-accent/90"
+            }`}
+          >
+            {req.confirmText ?? t("確定")}
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }
 

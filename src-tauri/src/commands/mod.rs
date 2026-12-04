@@ -4,6 +4,8 @@ pub mod ai_library;
 pub mod clipboard;
 // 檔案 / 資料夾 / 二進位比對的 command。
 pub mod filecmp;
+// 本機終端機（PTY shell）的 command。
+pub mod local_terminal;
 // MCP 設定（AI 用戶端設定的產生 / 寫入、背景 HTTP 伺服器）的 command。
 pub mod mcp;
 // 遠端桌面（RDP / VNC）的 command。
@@ -82,6 +84,8 @@ pub struct AppState {
     /// CLI 後端的 session 由 CLI 自己保管，走 HTTP 就得自己存 —— 每回合整串重送，
     /// 故 `llm::agent_loop::trim_history` 會修剪長度。App 關閉即消失（不落地）。
     pub llm_sessions: Arc<Mutex<HashMap<String, Vec<crate::llm::Message>>>>,
+    /// 本機終端機的登記簿：活著的 PTY（key = term_id）。
+    pub local: Arc<crate::local_terminal::LocalTerminalRuntime>,
     /// SSH 終端機 / SFTP 的登記簿：活著的連線、終端、SFTP、待答提示、傳輸取消旗標。
     /// 包 `Arc`：傳輸背景任務與斷線 watcher 都要 `'static` 地拿著它。
     pub ssh: Arc<crate::ssh::SshRuntime>,

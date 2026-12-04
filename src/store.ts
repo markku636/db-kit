@@ -5,6 +5,7 @@ import { loadSession, saveQueryTabSession } from "./session";
 import { pruneQueryDrafts } from "./queryDrafts";
 import { landingKey, neighborSshKey, newSshTabKey, type SshTab } from "./sshTabs";
 import { newRdTabKey, type RdTab } from "./rdTabs";
+import { newLocalTabKey, type LocalTab } from "./localTabs";
 import { newCompareTabKey, type CompareTab } from "./compareTabs";
 import {
   loadQueryHistory,
@@ -50,9 +51,9 @@ export type { CompareTab } from "./compareTabs";
 
 type Keyed = readonly { key: string }[];
 
-/** landingKey / tabOrder 的「工作區分頁」段：SSH 終端機 → 遠端桌面 → 比對（與分頁列渲染順序一致）。 */
-export function wsTabs(s: { sshTabs: Keyed; rdTabs: Keyed; compareTabs: Keyed }): { key: string }[] {
-  return [...s.sshTabs, ...s.rdTabs, ...s.compareTabs];
+/** landingKey / tabOrder 的「工作區分頁」段：本機終端 → SSH 終端 → 遠端桌面 → 比對（與分頁列渲染順序一致）。 */
+export function wsTabs(s: { localTabs: Keyed; sshTabs: Keyed; rdTabs: Keyed; compareTabs: Keyed }): { key: string }[] {
+  return [...s.localTabs, ...s.sshTabs, ...s.rdTabs, ...s.compareTabs];
 }
 
 // 右側「詳細資料」面板目前選取的樹節點（單擊即選；對標 Navicat 物件資訊面板）。
@@ -91,6 +92,8 @@ interface AppStore {
   // 查詢分頁（多開）：id 清單，home 為「__query__」、額外分頁為 __query__:2、:3…
   // 任一皆可關（含 home）；全部關光後 queryTabs 為空陣列，分頁列只剩「+」。
   queryTabs: string[];
+  // 本機終端機分頁（鍵 __local__:<uuid>）。不進工作階段還原：shell 與 xterm buffer 不跨重啟。
+  localTabs: LocalTab[];
   // SSH 終端機分頁（鍵 __ssh__:<uuid>）。不進工作階段還原：啟動時刻意不自動連線（同表分頁）。
   // xterm 實例、termId、連線狀態不放這裡（見 sshTerminals.ts），這裡只有「要連去哪」與標題。
   sshTabs: SshTab[];
@@ -166,6 +169,12 @@ interface AppStore {
   // 物件被刪除時連帶關閉其分頁（沿用 markDisconnected 的清理慣例）。
   closeTableTab: (connId: string, database: string, table: string) => void;
   closeTablesUnder: (connId: string, database: string) => void;
+  // 本機終端機分頁：開一個新 shell 分頁並切過去；關閉 / 關其他 / 全關 / 改名。
+  openLocalTab: (tab: Omit<LocalTab, "key">) => string;
+  closeLocalTab: (key: string) => void;
+  closeOtherLocalTabs: (key: string) => void;
+  closeAllLocalTabs: () => void;
+  renameLocalTab: (key: string, title: string) => void;
   // SSH 終端機分頁：開一個新分頁並切過去（回傳鍵，供呼叫端接著開 SFTP 等）；關閉 / 關其他 / 全關 / 改名。
   openSshTab: (tab: Omit<SshTab, "key">) => string;
   closeSshTab: (key: string) => void;
@@ -276,6 +285,7 @@ export const useStore = create<AppStore>((set) => ({
   // 表分頁不還原（要有實際連線才開得起來），故啟動時作用中分頁落在還原回來的查詢分頁上。
   activeTabKey: session.activeQueryTab,
   queryTabs: session.queryTabs,
+  localTabs: [],
   sshTabs: [],
   rdTabs: [],
   compareTabs: [],
@@ -397,12 +407,13 @@ export const useStore = create<AppStore>((set) => ({
     set((s) => {
       const tabs = s.tabs.filter((t) => t.key === key);
       const queryTabs = s.queryTabs.filter((q) => q === key);
+      const localTabs = s.localTabs.filter((t) => t.key === key);
       const sshTabs = s.sshTabs.filter((t) => t.key === key);
       const rdTabs = s.rdTabs.filter((t) => t.key === key);
       const compareTabs = s.compareTabs.filter((t) => t.key === key);
       return {
-        tabs, queryTabs, sshTabs, rdTabs, compareTabs,
-        activeTabKey: landingKey(tabs, queryTabs, wsTabs({ sshTabs, rdTabs, compareTabs }), key),
+        tabs, queryTabs, localTabs, sshTabs, rdTabs, compareTabs,
+        activeTabKey: landingKey(tabs, queryTabs, wsTabs({ localTabs, sshTabs, rdTabs, compareTabs }), key),
       };
     }),
   // 新增查詢分頁：產生不重複 id（無 home 時補 home，否則 __query__:N）並切過去。
@@ -446,6 +457,32 @@ export const useStore = create<AppStore>((set) => ({
       const onQueryTab = s.queryTabs.includes(s.activeTabKey ?? "");
       return { queryTabs: [], activeTabKey: onQueryTab ? landingKey(s.tabs, [], wsTabs(s), null) : s.activeTabKey };
     }),
+  // ---- 本機終端機分頁 ----（從 localTabs 移走即卸載 LocalTerminalPane，由它的清理關掉 PTY）
+  openLocalTab: (tab) => {
+    const key = newLocalTabKey();
+    set((s) => ({ localTabs: [...s.localTabs, { ...tab, key }], activeTabKey: key }));
+    return key;
+  },
+  closeLocalTab: (key) =>
+    set((s) => {
+      if (!s.localTabs.some((t) => t.key === key)) return {};
+      const localTabs = s.localTabs.filter((t) => t.key !== key);
+      const preferred = s.activeTabKey === key ? neighborSshKey(s.localTabs, key) : s.activeTabKey;
+      return { localTabs, activeTabKey: landingKey(s.tabs, s.queryTabs, wsTabs({ ...s, localTabs }), preferred) };
+    }),
+  closeOtherLocalTabs: (key) =>
+    set((s) => {
+      const localTabs = s.localTabs.filter((t) => t.key === key);
+      const onLocal = s.localTabs.some((t) => t.key === s.activeTabKey);
+      return { localTabs, activeTabKey: onLocal ? key : s.activeTabKey };
+    }),
+  closeAllLocalTabs: () =>
+    set((s) => {
+      const onLocal = s.localTabs.some((t) => t.key === s.activeTabKey);
+      return { localTabs: [], activeTabKey: onLocal ? landingKey(s.tabs, s.queryTabs, wsTabs({ ...s, localTabs: [] }), null) : s.activeTabKey };
+    }),
+  renameLocalTab: (key, title) =>
+    set((s) => ({ localTabs: s.localTabs.map((t) => (t.key === key ? { ...t, title } : t)) })),
   // ---- SSH 終端機分頁 ----
   openSshTab: (tab) => {
     const key = newSshTabKey();

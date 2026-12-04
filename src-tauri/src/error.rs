@@ -29,6 +29,10 @@ pub enum AppError {
     #[error("ssh tunnel error: {0}")]
     Ssh(String),
 
+    /// 本機終端機（PTY / shell）失敗。detail 已本地化。
+    #[error("local terminal error: {0}")]
+    LocalTerminal(String),
+
     /// SSH 認證被伺服器拒絕（帳號 / 密碼 / 金鑰 / OTP 不對）。傳輸層錯誤仍走 `Ssh`。
     #[error("ssh auth failed: {0}")]
     SshAuth(String),
@@ -108,6 +112,7 @@ impl AppError {
             AppError::Unsupported(_) => "unsupported",
             AppError::PoolUnavailable => "pool_unavailable",
             AppError::Storage(_) => "storage",
+            AppError::LocalTerminal(_) => "local_terminal",
             AppError::Ssh(_) => "ssh",
             AppError::SshAuth(_) => "ssh_auth",
             AppError::SshHostKey(_) => "ssh_hostkey",
@@ -137,6 +142,7 @@ impl AppError {
             AppError::Unsupported(_) => "ERR_UNSUPPORTED",
             AppError::PoolUnavailable => "ERR_POOL_UNAVAILABLE",
             AppError::Storage(_) => "ERR_STORAGE",
+            AppError::LocalTerminal(_) => "ERR_LOCAL_TERMINAL",
             AppError::Ssh(_) => "ERR_SSH",
             AppError::SshAuth(_) => "ERR_SSH_AUTH",
             AppError::SshHostKey(_) => "ERR_SSH_HOSTKEY",
@@ -167,6 +173,7 @@ impl AppError {
             AppError::Unsupported(s) => tf!("不支援的資料庫種類：{detail}", detail = s),
             AppError::PoolUnavailable => t!("連線池已耗盡或關閉").to_string(),
             AppError::Storage(s) => tf!("儲存錯誤：{detail}", detail = s),
+            AppError::LocalTerminal(s) => tf!("本機終端機錯誤：{detail}", detail = s),
             AppError::Ssh(s) => tf!("SSH 通道錯誤：{detail}", detail = s),
             AppError::SshAuth(s) => tf!("SSH 認證失敗：{detail}", detail = s),
             AppError::SshHostKey(s) => tf!("SSH 主機金鑰驗證失敗：{detail}", detail = s),

@@ -208,6 +208,8 @@ const ElasticQueryEditor = lazy(() => import("./ElasticQueryEditor"));
 const NlQueryBar = lazy(() => import("./NlQueryBar"));
 // SSH 終端機分頁：常駐掛載（切分頁只切 display），所以不能走 lazyOverlay，用 React.lazy + 一次 Suspense。
 const SshTerminalPane = lazy(() => import("./SshTerminalPane"));
+// 本機終端機同 SSH：常駐掛載，切分頁只切 display，xterm buffer / shell 留著。
+const LocalTerminalPane = lazy(() => import("./LocalTerminalPane"));
 const FtpPane = lazy(() => import("./FtpPane"));
 const ComparePane = lazy(() => import("./ComparePane"));
 const CMP_TAB_ICON: Record<CompareMode, typeof FileDiffIcon> = { text: FileDiffIcon, folder: FolderTreeIcon, binary: BinaryIcon };
@@ -3963,6 +3965,7 @@ function MainArea({ onNewConnection, onNewSshSession }: { onNewConnection: () =>
   const t = useT();
   const { connections, activeId, connectedIds, tabs, activeTabKey, setActiveTab, closeTab, closeAllTabsExcept,
     queryTabs, addQueryTab, closeQueryTab, closeOtherQueryTabs, closeAllQueryTabs,
+    localTabs, openLocalTab, closeLocalTab, closeOtherLocalTabs, closeAllLocalTabs, renameLocalTab,
     sshTabs, openSshTab, closeSshTab, closeOtherSshTabs, closeAllSshTabs, renameSshTab,
     rdTabs, openRdTab, closeRdTab, closeOtherRdTabs, closeAllRdTabs, renameRdTab,
     compareTabs, openCompareTab, updateCompareTab, closeCompareTab, closeOtherCompareTabs, closeAllCompareTabs } = useStore();
@@ -3970,6 +3973,7 @@ function MainArea({ onNewConnection, onNewSshSession }: { onNewConnection: () =>
   const [tabMenu, setTabMenu] = useState<{ key: string; x: number; y: number } | null>(null);
   const [queryTabMenu, setQueryTabMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const [sshTabMenu, setSshTabMenu] = useState<{ key: string; x: number; y: number } | null>(null);
+  const [localTabMenu, setLocalTabMenu] = useState<{ key: string; x: number; y: number } | null>(null);
   const [rdTabMenu, setRdTabMenu] = useState<{ key: string; x: number; y: number } | null>(null);
   // 遠端桌面分頁的狀態點：同 SSH，只訂閱狀態字串。
   const rdStatusKey = useRdStatus((s) => rdTabs.map((tb) => `${tb.key}=${s.rt[tb.key]?.status ?? ""}`).join("|"));
@@ -3998,12 +4002,13 @@ function MainArea({ onNewConnection, onNewSshSession }: { onNewConnection: () =>
 
   const canUse = activeId && connectedIds.has(activeId);
   const activeTab = tabs.find((tab) => tab.key === activeTabKey) ?? null;
+  const activeLocal = localTabs.find((tab) => tab.key === activeTabKey) ?? null;
   const activeSsh: SshTab | null = sshTabs.find((tab) => tab.key === activeTabKey) ?? null;
   const activeRd: RdTab | null = rdTabs.find((tab) => tab.key === activeTabKey) ?? null;
   const activeCmp: CompareTab | null = compareTabs.find((tab) => tab.key === activeTabKey) ?? null;
   // 作用中的查詢分頁 id（非表 / SSH 分頁時）：解析未知 / null → 第一個查詢分頁（home 可被關掉，不能寫死 __query__）。
   // 查詢分頁可全部關光 → undefined，此時主區顯示空狀態（見下方 render）。
-  const activeQueryId: string | undefined = activeSsh || activeRd || activeCmp ? undefined : activeTabKey && queryTabs.includes(activeTabKey) ? activeTabKey : queryTabs[0];
+  const activeQueryId: string | undefined = activeLocal || activeSsh || activeRd || activeCmp ? undefined : activeTabKey && queryTabs.includes(activeTabKey) ? activeTabKey : queryTabs[0];
 
   // 分頁鍵盤操作：Ctrl/Cmd+N 開新查詢、Ctrl/Cmd+Shift+N 新增連線、Ctrl/Cmd+W 關閉、
   // Ctrl+Tab / Ctrl+Shift+Tab 循環、Ctrl+1..9 跳轉（9=最後一個，含查詢分頁）。
@@ -4029,6 +4034,7 @@ function MainArea({ onNewConnection, onNewSshSession }: { onNewConnection: () =>
         // Ctrl+Shift+W 是終端機內也能用的「關閉作用中分頁」（Ctrl+W 在 shell 裡是刪一個字）。
         if (activeTabKey && tabs.some((tab) => tab.key === activeTabKey)) { e.preventDefault(); closeTab(activeTabKey); return; }
         if (activeTabKey && queryTabs.includes(activeTabKey)) { e.preventDefault(); closeQueryTab(activeTabKey); return; }
+        if (activeTabKey && localTabs.some((tab) => tab.key === activeTabKey)) { e.preventDefault(); closeLocalTab(activeTabKey); return; }
         if (activeTabKey && sshTabs.some((tab) => tab.key === activeTabKey)) { e.preventDefault(); closeSshTab(activeTabKey); return; }
         if (activeTabKey && rdTabs.some((tab) => tab.key === activeTabKey)) { e.preventDefault(); closeRdTab(activeTabKey); return; }
         if (activeTabKey && compareTabs.some((tab) => tab.key === activeTabKey)) { e.preventDefault(); closeCompareTab(activeTabKey); return; }
@@ -4036,15 +4042,14 @@ function MainArea({ onNewConnection, onNewSshSession }: { onNewConnection: () =>
       }
       if (e.key === "t" || e.key === "T") {
         e.preventDefault();
-        // Ctrl+T 新增查詢分頁；Ctrl+Shift+T 新終端機（列出 SSH 主機；沒有主機就直接開新增對話框）。
+        // Ctrl+T 新增查詢分頁；Ctrl+Shift+T 開終端機選單（第一項永遠是本機終端機，不必先有 SSH 主機）。
         if (!e.shiftKey) { addQueryTab(); return; }
-        if (useSshSessions.getState().sessions.length === 0) { onNewSshSession(); return; }
         const anchor = sshPickerBtnRef.current?.getBoundingClientRect();
         setSshPicker({ x: anchor?.left ?? 200, y: anchor ? anchor.bottom + 4 : 60 });
         return;
       }
       // 所有表分頁後接所有查詢分頁、再接 SSH 分頁，組成可循環 / 跳轉的鍵序列。
-      const keys = tabOrder(tabs, queryTabs, [...sshTabs, ...rdTabs, ...compareTabs]);
+      const keys = tabOrder(tabs, queryTabs, [...localTabs, ...sshTabs, ...rdTabs, ...compareTabs]);
       if (e.key === "Tab") {
         e.preventDefault();
         const cur = keys.indexOf(activeTabKey ?? "");
@@ -4062,7 +4067,7 @@ function MainArea({ onNewConnection, onNewSshSession }: { onNewConnection: () =>
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [tabs, activeTabKey, setActiveTab, closeTab, onNewConnection, queryTabs, addQueryTab, closeQueryTab, sshTabs, closeSshTab, rdTabs, closeRdTab, compareTabs, closeCompareTab, onNewSshSession]);
+  }, [tabs, activeTabKey, setActiveTab, closeTab, onNewConnection, queryTabs, addQueryTab, closeQueryTab, localTabs, closeLocalTab, sshTabs, closeSshTab, rdTabs, closeRdTab, compareTabs, closeCompareTab, onNewSshSession]);
   const sshPickerBtnRef = useRef<HTMLButtonElement>(null);
 
   // 作用中分頁捲入可視範圍（Ctrl+W / Ctrl+Tab 切換後不會被擠到畫面外；含查詢分頁）。
@@ -4072,7 +4077,7 @@ function MainArea({ onNewConnection, onNewSshSession }: { onNewConnection: () =>
     el?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [activeTabKey, queryTabs]);
 
-  if (!canUse && tabs.length === 0 && sshTabs.length === 0 && rdTabs.length === 0 && compareTabs.length === 0) {
+  if (!canUse && tabs.length === 0 && localTabs.length === 0 && sshTabs.length === 0 && rdTabs.length === 0 && compareTabs.length === 0) {
     const noConns = connections.length === 0;
     return (
       <div className="flex-1 flex items-center justify-center min-w-0">
@@ -4164,6 +4169,35 @@ function MainArea({ onNewConnection, onNewSshSession }: { onNewConnection: () =>
                 setQueryTabMenu({ id: qid, x: e.clientX, y: e.clientY });
               }}
             />
+          );
+        })}
+        {localTabs.map((tab) => {
+          const isActive = tab.key === activeTabKey;
+          return (
+            <div
+              key={tab.key}
+              data-local-tab={tab.key}
+              onClick={() => setActiveTab(tab.key)}
+              onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); closeLocalTab(tab.key); } }}
+              onContextMenu={(e) => { e.preventDefault(); setActiveTab(tab.key); setLocalTabMenu({ key: tab.key, x: e.clientX, y: e.clientY }); }}
+              title={t("{title}（本機終端機，中鍵關閉）", { title: tab.title })}
+              className={`flex items-center gap-2 pl-3 pr-2 py-1.5 text-xs border-r border-fg/10 cursor-pointer whitespace-nowrap ${
+                isActive ? "bg-app text-fg shadow-[inset_0_-2px_0_rgb(var(--c-accent))]" : "text-fg/50 hover:bg-fg/5"
+              }`}
+            >
+              <Icon icon={SquareTerminal} size={13} className="shrink-0 text-sky-300/80" />
+              <span className="w-1.5 h-1.5 rounded-full shrink-0 bg-success" aria-hidden />
+              <span className="mono">{tab.title}</span>
+              <button
+                type="button"
+                aria-label={t("關閉分頁 {table}", { table: tab.title })}
+                title={t("關閉分頁")}
+                onClick={(e) => { e.stopPropagation(); closeLocalTab(tab.key); }}
+                className="w-5 h-5 flex items-center justify-center rounded hover:bg-fg/15 text-fg/40 hover:text-fg/80"
+              >
+                <Icon icon={X} size={12} />
+              </button>
+            </div>
           );
         })}
         {sshTabs.map((tab) => {
@@ -4261,6 +4295,14 @@ function MainArea({ onNewConnection, onNewSshSession }: { onNewConnection: () =>
           className="px-2 py-1.5 text-fg/40 hover:text-fg/80 hover:bg-fg/5 border-r border-fg/10 shrink-0">
           <Icon icon={Plus} size={14} />
         </button>
+        {/* 本機終端機不需要任何連線，永遠可開。 */}
+        <button type="button" data-testid="new-local-tab"
+          onClick={() => openLocalTab({ title: t("本機終端機") })}
+          title={t("新增本機終端機")}
+          aria-label={t("新增本機終端機")}
+          className="px-2 py-1.5 text-fg/40 hover:text-fg/80 hover:bg-fg/5 border-r border-fg/10 shrink-0">
+          <Icon icon={SquareTerminal} size={14} />
+        </button>
         {/* 沒有 SSH 主機就不顯示：不是每個人都用 SSH（新增走「新增連線 → SSH / SFTP」，Ctrl+Shift+T 仍可用）。 */}
         {sshSessions.length > 0 && (
           <button type="button" ref={sshPickerBtnRef}
@@ -4306,6 +4348,10 @@ function MainArea({ onNewConnection, onNewSshSession }: { onNewConnection: () =>
       )}
       {/* SSH 終端機：全部常駐掛載、只有作用中的那個顯示 —— xterm buffer 與 shell 不因切分頁消失。 */}
       <Suspense fallback={null}>
+        {/* 本機終端機：與 SSH 一樣常駐掛載，切分頁只切 display，shell / buffer 不中斷。 */}
+        {localTabs.map((tab) => (
+          <LocalTerminalPane key={tab.key} tab={tab} active={tab.key === activeTabKey} />
+        ))}
         {sshTabs.map((tab) => (
           tab.ftp
             ? <FtpPane key={tab.key} tab={tab} active={tab.key === activeTabKey} />
@@ -4447,7 +4493,7 @@ function MainArea({ onNewConnection, onNewSshSession }: { onNewConnection: () =>
               items.push([t("關閉其他終端機"), () => closeOtherSshTabs(key)]);
               items.push([t("全部關閉終端機"), () => closeAllSshTabs()]);
             }
-            if (tabs.length + queryTabs.length + rdTabs.length + compareTabs.length > 0) {
+            if (tabs.length + queryTabs.length + localTabs.length + rdTabs.length + compareTabs.length > 0) {
               items.push([t("關閉其他分頁"), () => closeAllTabsExcept(key)]);
               items.push([t("全部關閉"), () => closeAllTabsExcept(null)]);
             }
@@ -4462,8 +4508,45 @@ function MainArea({ onNewConnection, onNewSshSession }: { onNewConnection: () =>
         </MenuPanel>
       )}
 
+      {localTabMenu && (
+        <MenuPanel x={localTabMenu.x} y={localTabMenu.y} minW={160} onClose={() => setLocalTabMenu(null)}>
+          {(() => {
+            const key = localTabMenu.key;
+            const tab = localTabs.find((x) => x.key === key);
+            const items: [string, () => void][] = [];
+            items.push([t("複製分頁"), () => openLocalTab({ title: tab?.title ?? t("本機終端機") })]);
+            items.push([t("重新命名…"), () => {
+              void uiPrompt(t("分頁名稱"), { title: t("重新命名分頁"), defaultValue: tab?.title ?? "" }).then((v) => { if (v?.trim()) renameLocalTab(key, v.trim()); });
+            }]);
+            items.push([t("關閉"), () => closeLocalTab(key)]);
+            if (localTabs.length > 1) {
+              items.push([t("關閉其他終端機"), () => closeOtherLocalTabs(key)]);
+              items.push([t("全部關閉終端機"), () => closeAllLocalTabs()]);
+            }
+            if (tabs.length + queryTabs.length + sshTabs.length + rdTabs.length + compareTabs.length > 0) {
+              items.push([t("關閉其他分頁"), () => closeAllTabsExcept(key)]);
+              items.push([t("全部關閉"), () => closeAllTabsExcept(null)]);
+            }
+            return items.map(([label, fn]) => (
+              <button key={label} type="button"
+                onClick={() => { setLocalTabMenu(null); fn(); }}
+                className="block w-full text-left px-3 py-1.5 hover:bg-fg/10 text-fg/80">
+                {label}
+              </button>
+            ));
+          })()}
+        </MenuPanel>
+      )}
+
       {sshPicker && (
         <MenuPanel x={sshPicker.x} y={sshPicker.y} minW={200} onClose={() => setSshPicker(null)}>
+          <button type="button"
+            onClick={() => { setSshPicker(null); openLocalTab({ title: t("本機終端機") }); }}
+            className="flex items-center gap-2 w-full text-left px-3 py-1.5 hover:bg-fg/10 text-fg/80">
+            <Icon icon={SquareTerminal} size={12} className="text-sky-300/80 shrink-0" />
+            <span className="truncate">{t("本機終端機")}</span>
+          </button>
+          {sshSessions.length > 0 && <div className="border-t border-fg/10 my-1" />}
           {sshSessions.map((s) => (
             <button key={s.id} type="button"
               onClick={() => {

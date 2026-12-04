@@ -15,6 +15,15 @@ pub fn lookup(zh: &str) -> Option<&'static str> {
         "不支援的資料庫種類：{detail}" => "Unsupported database kind: {detail}",
         "連線池已耗盡或關閉" => "The connection pool is exhausted or closed",
         "儲存錯誤：{detail}" => "Storage error: {detail}",
+        "本機終端機錯誤：{detail}" => "Local terminal error: {detail}",
+        "開啟本機終端機失敗：{e}" => "Failed to open the local terminal: {e}",
+        "啟動本機 shell 失敗：{e}" => "Failed to start the local shell: {e}",
+        "讀取本機終端機失敗：{e}" => "Failed to read from the local terminal: {e}",
+        "寫入本機終端機失敗：{e}" => "Failed to write to the local terminal: {e}",
+        "調整本機終端機大小失敗：{e}" => "Failed to resize the local terminal: {e}",
+        "本機終端機已關閉" => "The local terminal is closed",
+        "本機終端機開得太多了，請先關掉幾個分頁" => "Too many local terminals are open; please close a few tabs first",
+        "本機終端機不存在" => "The local terminal no longer exists",
         "SSH 通道錯誤：{detail}" => "SSH tunnel error: {detail}",
         "查詢逾時（{ms} ms）；伺服器端查詢可能仍在執行，可從行程清單手動終止" => {
             "Query timed out after {ms} ms; the server-side query may still be running and can be terminated manually from the process list"

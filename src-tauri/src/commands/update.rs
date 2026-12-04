@@ -135,9 +135,20 @@ pub async fn update_install(app: AppHandle, version: String, on_progress: Channe
         let _ = tokio::fs::remove_file(&path).await;
         return Err(AppError::Update(t!("更新已取消").into()));
     }
+    // 確認取消的對話框還開著時，下載可能已經完成：在真正安裝前再檢查一次，
+    // 避免使用者已經按了取消、卻還是被安裝程式關掉 / 自動重開。
+    if cancelled() {
+        let _ = tokio::fs::remove_file(&path).await;
+        return Err(AppError::Update(t!("更新已取消").into()));
+    }
     let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
     progress(UpdateProgress { downloaded: size, total: size, installing: true });
-    let installed = tokio::task::spawn_blocking(move || install(kind, &path, &version))
+    let installed = tokio::task::spawn_blocking(move || {
+        if cancelled() {
+            return Err(AppError::Update(t!("更新已取消").into()));
+        }
+        install(kind, &path, &version)
+    })
         .await
         .map_err(|e| AppError::Update(e.to_string()))??;
     // 讓這次 invoke 的回應先送回前端，再走正常的關閉流程（RunEvent::Exit 會關掉所有連線與輔助程式，

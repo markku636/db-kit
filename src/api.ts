@@ -724,6 +724,12 @@ export function onSshAuthPrompt(connId: string, cb: (p: SshAuthPrompt) => void):
     if (e.payload.conn_id === connId) cb(e.payload);
   });
 }
+// 本機 shell 結束（exit / close）。輸出本身走 Channel，不走事件。
+export function onLocalTermExit(termId: string, cb: (p: SshTermExit) => void): Promise<UnlistenFn> {
+  return listen<SshTermExit>("local-term-exit", (e) => {
+    if (e.payload.term_id === termId) cb(e.payload);
+  });
+}
 // 終端 shell 結束（exit / 被踢）與整條連線關閉（keepalive 逾時、對方斷線）。輸出本身走 Channel，不走事件。
 export function onSshTermExit(termId: string, cb: (p: SshTermExit) => void): Promise<UnlistenFn> {
   return listen<SshTermExit>("ssh-term-exit", (e) => {
@@ -2383,6 +2389,13 @@ export const api = {
   sshSessionsLayoutSave: (folders: SshFolder[], order: SshPlacement[]) =>
     invoke<void>("ssh_sessions_layout_save", { folders, order }),
   sshHasStoredPassword: (id: string) => invoke<boolean>("ssh_has_stored_password", { id }),
+  // 本機終端機：輸出走 Channel（raw bytes → ArrayBuffer），與 SSH 終端同一套形狀。
+  localTermOpen: (cols: number, rows: number, onOutput: Channel<ArrayBuffer>) =>
+    invoke<string>("local_term_open", { cols, rows, onOutput }),
+  localTermWrite: (termId: string, dataB64: string) => invoke<void>("local_term_write", { termId, dataB64 }),
+  localTermSendLine: (termId: string, line: string) => invoke<void>("local_term_send_line", { termId, line }),
+  localTermResize: (termId: string, cols: number, rows: number) => invoke<void>("local_term_resize", { termId, cols, rows }),
+  localTermClose: (termId: string) => invoke<void>("local_term_close", { termId }),
   // 連線：connId 由前端產（crypto.randomUUID），這樣 host key / 認證提問事件在 invoke 回來前就能過濾。
   // 會等到認證完成（含使用者回答提問）才 resolve；期間可用 sshDisconnect 取消。
   sshConnect: (connId: string, target: SshTargetRef) => invoke<SshConnInfo>("ssh_connect", { connId, target }),

@@ -19,6 +19,7 @@ export function installShim(fx) {
   window.__DBKIT_UNKNOWN__ = unknown;
   // 經「指令列 / AI 送到終端機」送進假 shell 的整行指令（冒煙檢查驗「取消確認框後什麼都沒送」用）。
   window.__DBKIT_SSH_WRITES__ = [];
+  window.__DBKIT_LOCAL_WRITES__ = [];
   // SFTP 編輯器存檔 / chmod 的紀錄（冒煙檢查驗「存了什麼、改成幾號權限」用）。
   window.__DBKIT_SFTP_WRITES__ = [];
   window.__DBKIT_SFTP_CHMOD__ = [];
@@ -182,20 +183,36 @@ export function installShim(fx) {
     // 安裝時照真後端送兩則下載進度，再回成功（Windows 真後端此時已啟動安裝程式、準備關閉 App）。
     // Linux（appimage / deb / rpm）與 macOS 下載完還會送一則 installing（password 時這時在等使用者輸入密碼），裝好才回成功。
     update_support: () => window.__DBKIT_UPDATE_SUPPORT__ ?? null,
+    // 取消下載：記下呼叫次數，並把還在跑的假安裝 reject 掉（真後端也是回「更新已取消」）。
+    update_cancel: () => {
+      window.__DBKIT_UPDATE_CANCELS__ = (window.__DBKIT_UPDATE_CANCELS__ ?? 0) + 1;
+      window.__DBKIT_UPDATE_CANCEL_FN__?.();
+      return null;
+    },
     update_install: ({ version, onProgress }) => {
       window.__DBKIT_UPDATE_INSTALLS__.push(version);
+      window.__DBKIT_UPDATE_CANCEL_FN__ = null;
       if (window.__DBKIT_UPDATE_FAIL__) return Promise.reject({ kind: "update", code: "ERR_UPDATE", message: window.__DBKIT_UPDATE_FAIL__ });
       const cb = callbacks.get(onProgress?.id);
       const total = 37 * 1024 * 1024;
       const selfInstall = ["appimage", "deb", "rpm", "macos"].includes(window.__DBKIT_UPDATE_SUPPORT__?.kind);
       cb?.({ message: { downloaded: 0, total, installing: false }, index: 0 });
       cb?.({ message: { downloaded: total / 2, total, installing: false }, index: 1 });
-      return new Promise((resolve) => setTimeout(() => {
-        cb?.({ message: { downloaded: total, total, installing: false }, index: 2 });
-        if (!selfInstall) { resolve(null); return; }
-        cb?.({ message: { downloaded: total, total, installing: true }, index: 3 });
-        setTimeout(() => resolve(null), 800);
-      }, 300));
+      // 情境可把 __DBKIT_UPDATE_SLOW__ 設 true，讓下載慢到足以在進度中按 X 取消。
+      const delay = window.__DBKIT_UPDATE_SLOW__ ? 1500 : 300;
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          window.__DBKIT_UPDATE_CANCEL_FN__ = null;
+          cb?.({ message: { downloaded: total, total, installing: false }, index: 2 });
+          if (!selfInstall) { resolve(null); return; }
+          cb?.({ message: { downloaded: total, total, installing: true }, index: 3 });
+          setTimeout(() => resolve(null), 800);
+        }, delay);
+        window.__DBKIT_UPDATE_CANCEL_FN__ = () => {
+          clearTimeout(timer);
+          reject({ kind: "update", code: "ERR_UPDATE", message: "更新已取消" });
+        };
+      });
     },
     // Windows 免安裝版的使用者變數（HKCU\Environment）：情境用 window.__DBKIT_USER_ENV__ 開啟
     //（{ support, vars }），預設 null = 不是免安裝版，設定對話框整段不顯示（就像 macOS / 安裝版）。
@@ -1067,6 +1084,41 @@ metadata:
     },
     ssh_term_resize: () => null,
     ssh_term_close: ({ termId }) => { sshTerms.delete(termId); return null; },
+    // 本機終端機：假 shell 只要有提示符 + 回顯就夠讓 UI 測試驗分頁 / 輸入。
+    local_term_open: ({ onOutput }) => {
+      const send = channelSender(onOutput);
+      const id = `local-${++sshSeq}`;
+      localTerms.set(id, { send, line: "" });
+      setTimeout(() => send("db-kit@localhost:~$ "), 40);
+      return id;
+    },
+    local_term_write: ({ termId, dataB64 }) => {
+      const t = localTerms.get(termId);
+      if (!t) return null;
+      for (const ch of atob(dataB64)) {
+        if (ch === "\r" || ch === "\n") {
+          window.__DBKIT_LOCAL_WRITES__.push(t.line);
+          t.line = "";
+          t.send("\r\ndb-kit@localhost:~$ ");
+        } else if (ch === "\x7f" || ch === "\b") {
+          if (t.line) { t.line = t.line.slice(0, -1); t.send("\b \b"); }
+        } else if (ch >= " ") {
+          t.line += ch;
+          t.send(ch);
+        }
+      }
+      return null;
+    },
+    local_term_send_line: ({ termId, line }) => {
+      const t = localTerms.get(termId);
+      if (!t) return null;
+      window.__DBKIT_LOCAL_WRITES__.push(line);
+      t.line = "";
+      t.send(`${line}\r\ndb-kit@localhost:~$ `);
+      return null;
+    },
+    local_term_resize: () => null,
+    local_term_close: ({ termId }) => { localTerms.delete(termId); return null; },
     ssh_hostkey_answer: () => null,
     ssh_auth_answer: () => null,
     ssh_sftp_open: ({ connId }) => {
@@ -1223,6 +1275,7 @@ metadata:
   }
   const sshConns = new Map(); // connId → { host, port, username }
   const sshTerms = new Map(); // termId → { send, user, host, home, cwd, prompt, line }
+  const localTerms = new Map(); // termId → { send, line }（本機終端機的假 shell）
   // SSH 操作紀錄（假後端）：連線 / 檔案動作在這裡自己記（同真的後端），指令由前端送來。
   const sshOplog = window.__DBKIT_SSH_OPLOG__;
   for (const e of fx.SSH_OPLOG ?? []) sshOplog.push({ ...e });

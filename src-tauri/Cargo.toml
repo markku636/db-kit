@@ -67,6 +67,8 @@ chrono = { version = "0.4", features = ["serde"] }
 bigdecimal = "0.4"
 # CLI 參數解析（derive 指令樹；env 讓 --password 可吃環境變數 DBKIT_PASSWORD）。CLI 必備，不放在 gui feature 後。
 clap = { version = "4", features = ["derive", "env"] }
+# 本機終端機的跨平台 PTY（Windows ConPTY / Unix openpty）。只在 GUI 編，slim CLI 不含。
+portable-pty = { version = "0.9", optional = true }
 # SSH Tunnel：純 Rust。用 ring 當 crypto backend（避免 aws-lc-sys 需要 NASM 才能在 Windows 編譯）。
 # 0.62：與 IronRDP（經 vendor/ironrdp-connector 升到 picky rc.26）共用同一套正式版 RustCrypto（見檔尾 [patch]）。
 russh = { version = "0.62", default-features = false, features = ["ring", "flate2", "rsa"] }
@@ -226,6 +228,7 @@ gui = [
   "dep:reqwest",
   "dep:tauri-plugin-dialog",
   "dep:tauri-plugin-notification",
+  "dep:portable-pty",
   "dep:windows",
   "dep:windows-future",
   "dep:winreg",

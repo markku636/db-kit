@@ -12,6 +12,7 @@ import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebglAddon } from "@xterm/addon-webgl";
 import "@xterm/xterm/css/xterm.css";
 import { api } from "../api";
+import { isUiDialogOpen } from "../ui";
 import { writeClipboardText } from "../clipboard";
 import { useSshPrefs } from "../sshPrefs";
 import { xtermThemeFor } from "../sshTerminalTheme";
@@ -103,7 +104,9 @@ export default function XtermView({ onReady, onData, onResize, readOnly = false,
       }
     });
     // app 保留鍵（切分頁 / 縮放 / 搜尋…）不進容器 shell，讓它照常冒泡給 window。
-    term.attachCustomKeyEventHandler((ev) => !(ev.type === "keydown" && isAppReserved(ev)));
+    term.attachCustomKeyEventHandler((ev) =>
+      ev.type === "keydown" && (isUiDialogOpen() || isAppReserved(ev)) ? false : true
+    );
     termRef.current = term;
     fitRef.current = fit;
     const cleanup = cb.current.onReady({ term, search, fit: () => { try { fit.fit(); } catch { /* 隱藏中 */ } } });

@@ -24,6 +24,9 @@ mod export;
 mod filecmp;
 mod import;
 mod manager;
+// 本機終端機（portable-pty，跨平台 PTY）：只隨 GUI 編，slim CLI 不含。
+#[cfg(feature = "gui")]
+mod local_terminal;
 // MCP 用戶端設定（Claude Code / Codex / Cursor / VS Code…）的片段產生與合併寫入：`dbk mcp config|install` 與 GUI 共用。
 mod mcp_setup;
 // 遠端桌面（RDP / VNC）：不依賴 Tauri；GUI 的 command 在 commands/rd.rs。
@@ -119,6 +122,7 @@ pub fn run() {
             redis_monitors: Arc::new(Mutex::new(std::collections::HashMap::new())),
             agent_jobs: Arc::new(Mutex::new(std::collections::HashMap::new())),
             llm_sessions: Arc::new(Mutex::new(std::collections::HashMap::new())),
+            local: Arc::new(local_terminal::LocalTerminalRuntime::new()),
             ssh: Arc::new(ssh::SshRuntime::new()),
             rd: Arc::new(rd::RdRuntime::new()),
             #[cfg(feature = "kafka")]
@@ -678,6 +682,11 @@ pub fn run() {
             commands::ssh::ssh_disconnect,
             commands::ssh::ssh_hostkey_answer,
             commands::ssh::ssh_auth_answer,
+            commands::local_terminal::local_term_open,
+            commands::local_terminal::local_term_write,
+            commands::local_terminal::local_term_send_line,
+            commands::local_terminal::local_term_resize,
+            commands::local_terminal::local_term_close,
             commands::ssh::ssh_term_open,
             commands::ssh::ssh_term_write,
             commands::ssh::ssh_term_send_line,

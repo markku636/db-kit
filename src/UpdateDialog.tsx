@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Channel } from "@tauri-apps/api/core";
 import { Download, ExternalLink, RefreshCw } from "lucide-react";
 import { Button, Modal } from "./ui/index";
-import { uiConfirm } from "./ui";
+import { toast, uiConfirm } from "./ui";
 import { api, type UpdateInstallKind, type UpdateProgress, type UpdateSupport } from "./api";
 import { TextBlock } from "./MarkdownLite";
 import { dismissVersion, useUpdateDialog } from "./updateCheck";
@@ -37,7 +37,6 @@ function errText(e: unknown): string {
 export default function UpdateDialog() {
   const t = useT();
   const info = useUpdateDialog((s) => s.info);
-  const auto = useUpdateDialog((s) => s.auto);
   const close = useUpdateDialog((s) => s.close);
   // undefined = 還在問後端；null = 不支援自動安裝。
   const [support, setSupport] = useState<UpdateSupport | null | undefined>(undefined);
@@ -57,7 +56,11 @@ export default function UpdateDialog() {
   // 下載中可以取消：先問一次，確認後叫後端停止下載（不會安裝、也不會關 App），再關對話框。
   // 安裝中 / 準備重開真的不能關——這時關視窗只會讓更新裝一半。
   const later = async () => {
-    if (phase.kind === "installing" || phase.kind === "launching") return;
+    if (phase.kind === "installing" || phase.kind === "launching") {
+      // 這兩個階段真的不能關（裝一半 / 安裝程式已啟動），但至少要告訴使用者為什麼 X 沒反應。
+      toast.info(t("正在安裝更新，請等更新完成"));
+      return;
+    }
     if (phase.kind === "downloading") {
       const ok = await uiConfirm(t("正在下載更新，確定要取消嗎？"), {
         title: t("取消更新"),
@@ -69,7 +72,8 @@ export default function UpdateDialog() {
       await api.updateCancel().catch(() => {});
       setPhase({ kind: "idle" });
     }
-    if (auto) dismissVersion(info.version);
+    // 手動從「關於」/標題列開的也算「稍後」：別等下輪自動檢查又跳同一版。
+    dismissVersion(info.version);
     close();
   };
   const install = async () => {

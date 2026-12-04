@@ -41,7 +41,7 @@ import { useTheme } from "./theme";
 import { EDITOR_THEMES, getEditorThemeDef } from "./editorThemes";
 import { t, useT } from "./i18n";
 import { Button, Icon, IconButton, MenuPanel, Spinner, useModalView } from "./ui/index";
-import { pickSaveFile, toast, uiConfirm } from "./ui";
+import { isUiDialogOpen, pickSaveFile, toast, uiConfirm } from "./ui";
 import { Splitter, useResizableReverse } from "./ui/resizable";
 import { useStore } from "./store";
 import { useAssistant } from "./assistant";
@@ -284,6 +284,9 @@ export default function SshTerminalPane({ tab, active }: { tab: SshTab; active: 
     });
     term.attachCustomKeyEventHandler((ev) => {
       if (ev.type !== "keydown") return true;
+      // 多行貼上確認框（或其他 uiConfirm 對話框）還開著時，Enter / 方向鍵要留給對話框的按鈕，
+      // 不能進 vi 的 PTY——否則使用者會覺得「按了沒反應，只能用滑鼠點」。
+      if (isUiDialogOpen()) return false;
       // app 保留鍵（切分頁 / 新終端 / 縮放 / 搜尋 / 複製貼上）不進 shell，讓它照常冒泡給 window。
       if (isAppReserved(ev)) return false;
       // 斷線後按 Enter 直接重連（Xshell 慣例）。
