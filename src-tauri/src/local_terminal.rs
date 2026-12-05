@@ -138,7 +138,7 @@ impl LocalTerm {
     /// 開 PTY + shell，並啟動讀端 / 結束偵測。
     pub fn open(cols: u32, rows: u32, sink: TermSink) -> AppResult<Arc<Self>> {
         let pty = native_pty_system();
-        let mut pair = pty
+        let pair = pty
             .openpty(size_of(cols, rows))
             .map_err(|e| AppError::LocalTerminal(tf!("開啟本機終端機失敗：{e}", e = e)))?;
         let shell = default_shell();
@@ -269,7 +269,8 @@ impl LocalTerm {
     /// 關掉 shell：先標記，再殺子程序 + drop writer，讓兩條背景執行緒自然結束。
     pub fn close(&self) {
         self.closing.store(true, Ordering::SeqCst);
-        if let Ok(mut c) = self.child.lock() {
+        {
+            let mut c = self.child.lock();
             let _ = c.kill();
         }
         let _ = self.writer.lock().take();
