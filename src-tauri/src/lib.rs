@@ -54,6 +54,9 @@ mod agent;
 // 所以測試時也編進 slim build —— 不必開 GUI feature 就能在本機跑它的測試。
 #[cfg(any(feature = "gui", test))]
 mod agent_setup;
+// CLI 供應商的訂閱帳號狀態解析（純函式；同 agent_setup，測試時也編進 slim build）。
+#[cfg(any(feature = "gui", test))]
+mod agent_account;
 // HTTP LLM 供應商（Anthropic-compatible / OpenAI-compatible）。相依 reqwest，
 // 與 agent 一起掛在 gui feature 後：slim CLI（dbk）不含 AI，也就不需要把 reqwest 連進去。
 #[cfg(feature = "gui")]
@@ -788,6 +791,8 @@ pub fn run() {
             commands::rd::rd_set_fullscreen,
             agent::agent_detect,
             agent::agent_setup_terminal,
+            agent::agent_account,
+            agent::agent_logout,
             agent::agent_send,
             agent::agent_cancel,
             agent::llm_key_set,

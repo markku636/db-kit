@@ -799,6 +799,25 @@ export interface AgentStatus {
   db_tools?: string | null;
   /** 這台機器上的官方安裝指令（CLI 供應商才有）；「在終端機安裝」跑的也是這一行。 */
   install_cmd?: string | null;
+  /** 帳號資訊（CLI 供應商才有；偵測不到為 null / 未提供）。 */
+  account?: AgentAccount | null;
+}
+
+// CLI 供應商目前綁定的訂閱帳號（`claude auth status` / `codex login status` 的結果）。
+export interface AgentAccount {
+  provider: AgentProvider;
+  installed: boolean;
+  logged_in: boolean;
+  /** "subscription"（Claude 訂閱 / ChatGPT 登入）| "api_key"（CLI 以 API key 登入）| "env"（環境變數提供金鑰）| null */
+  method: "subscription" | "api_key" | "env" | null;
+  email: string | null;
+  /** 方案顯示名，例如 "Claude Max"、"ChatGPT Plus"；不知道為 null */
+  plan: string | null;
+  org: string | null;
+  /** 環境變數提供金鑰時為 false（登出也沒用，要使用者自己拿掉環境變數） */
+  can_logout: boolean;
+  /** 給人看的補充說明（已翻譯）；可為 null */
+  note: string | null;
 }
 
 // 助手模式：advise = 純問答 / 產生腳本文字（唯讀）；agent = 可寫腳本檔到工作資料夾。
@@ -2279,6 +2298,10 @@ export const api = {
   // 開一個看得見的終端機視窗跑官方安裝指令 / 登入；指令由後端決定，這裡只選動作。只開窗，不等它跑完。
   agentSetupTerminal: (provider: AgentProvider, action: "install" | "login") =>
     invoke<void>("agent_setup_terminal", { provider, action }),
+  // 讀 CLI 目前綁定的帳號（約 1–3 秒，後端跑 `claude auth status` / `codex login status`）。
+  agentAccount: (provider: AgentProvider) => invoke<AgentAccount>("agent_account", { provider }),
+  // 登出 CLI（非互動、不開終端機），回傳更新後的帳號。注意：整台電腦共用同一份憑證。
+  agentLogout: (provider: AgentProvider) => invoke<AgentAccount>("agent_logout", { provider }),
   // connectionId / database：附帶目前連線，讓助手能用唯讀資料庫工具自己查（見 dbtools）。
   // 不給就沒有資料庫工具，其餘行為完全不變；generate / edit 模式後端一律忽略。
   agentSend: (args: {

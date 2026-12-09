@@ -6,6 +6,7 @@ import { Button, Field, Icon, Input, Modal, Select } from "./ui/index";
 import lazyOverlay from "./ui/lazyOverlay";
 import { baseUrlOf, DEFAULT_BASE_URL, isApiProvider, presetsFor, PROVIDERS, useAiProvider } from "./aiProvider";
 import { assistantPersonaName, assistantPersonas, useAiSkills } from "./aiSkills";
+import AiAccountSection from "./AiAccountSection";
 import { entryTitle, updateLibrarySettings, useAiLibrary } from "./aiLibrary";
 
 const AiLibraryDialog = lazyOverlay(() => import("./AiLibraryDialog"));
@@ -89,6 +90,8 @@ export default function AiSettingsDialog({ open, onClose }: { open: boolean; onC
             </Select>
           </Field>
         </section>
+
+        <AiAccountSection open={open} />
 
         <section className="space-y-3 border-t border-fg/10 pt-4">
           <div className="flex items-center gap-2">

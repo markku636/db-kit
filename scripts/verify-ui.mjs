@@ -5333,6 +5333,30 @@ const CASES = {
     await sleep(300);
     await noUnknownCommands(page, "MCP 設定");
   },
+
+  // AI 設定的「訂閱帳號」：Claude 已登入顯示 email / 方案 / 切換 / 登出；Codex 未登入顯示登入綁定；
+  // 登出要先確認，確認後該列變成未登入。
+  async "ai-account"(page) {
+    await page.getByRole("button", { name: "AI 助手" }).first().click();
+    await sleep(600);
+    await page.getByTitle("AI 設定（供應商 / 人設 / 技能）").first().click();
+    const dlg = page.getByRole("dialog").filter({ hasText: "訂閱帳號" });
+    await dlg.waitFor({ timeout: 6000 });
+    await sleep(800);
+    let text = await dlg.innerText();
+    check("Claude 列顯示 email 與方案", text.includes("dev@example.com") && text.includes("Claude Max"), text.slice(0, 300));
+    check("已登入列有切換帳號與登出", (await dlg.getByRole("button", { name: "切換帳號" }).count()) === 1 && (await dlg.getByRole("button", { name: "登出", exact: true }).count()) === 1);
+    check("Codex 未登入列有登入並綁定訂閱", (await dlg.getByRole("button", { name: "登入並綁定訂閱" }).count()) === 1);
+    if (process.env.DBKIT_SHOT) await page.screenshot({ path: process.env.DBKIT_SHOT });
+    await dlg.getByRole("button", { name: "登出", exact: true }).click();
+    await sleep(300);
+    check("登出前要確認並提醒會一起登出 CLI", (await appText(page)).includes("會一起登出"));
+    await page.getByRole("dialog").filter({ hasText: "會一起登出" }).getByRole("button", { name: "登出", exact: true }).click();
+    await sleep(600);
+    text = await dlg.innerText();
+    check("登出後 Claude 列變成未登入", !text.includes("dev@example.com") && (await dlg.getByRole("button", { name: "登入並綁定訂閱" }).count()) === 2, text.slice(0, 300));
+    await noUnknownCommands(page, "AI 訂閱帳號");
+  },
 };
 
 /** 開新比對分頁：有分頁列就按分頁列的鈕，沒有（沒連任何資料庫）就按空狀態的鈕。 */

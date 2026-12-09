@@ -44,13 +44,18 @@ pub fn install_command(provider: &str, os: Os) -> Option<&'static str> {
 }
 
 /// 登入指令：用**解析到的絕對路徑**呼叫，因為剛裝好時新開的終端機繼承的是 App 啟動當下的 PATH，
-/// 多半還找不到 `claude`。Claude 沒有獨立的登入子指令，首次啟動就會帶使用者走瀏覽器登入。
-pub fn login_command(provider: &str, bin: &str, os: Os) -> Option<String> {
+/// 多半還找不到 `claude`。
+///
+/// `modern`：Claude Code 是否有 `auth` 子指令。有的話走 `auth login --claudeai`，明確綁定 Claude 訂閱
+/// （而不是 Console 的 API 計費）；舊版沒有獨立的登入子指令，首次啟動就會帶使用者走瀏覽器登入。
+/// 已登入時再跑一次就是切換帳號。Codex 的 `login` 預設就是 ChatGPT（訂閱）登入。
+pub fn login_command(provider: &str, bin: &str, os: Os, modern: bool) -> Option<String> {
     let exe = match os {
         Os::Windows => format!("& {}", ps_quote(bin)),
         _ => sh_quote(bin),
     };
     match provider {
+        "claude" if modern => Some(format!("{exe} auth login --claudeai")),
         "claude" => Some(exe),
         "codex" => Some(format!("{exe} login")),
         _ => None,
@@ -191,18 +196,23 @@ mod tests {
     #[test]
     fn login_uses_the_resolved_path_quoted_for_the_shell() {
         assert_eq!(
-            login_command("claude", r"C:\Users\o'neil\.local\bin\claude.exe", Os::Windows).as_deref(),
+            login_command("claude", r"C:\Users\o'neil\.local\bin\claude.exe", Os::Windows, false).as_deref(),
             Some(r"& 'C:\Users\o''neil\.local\bin\claude.exe'"),
         );
+        // 新版 CLI：明確綁定 Claude 訂閱。
         assert_eq!(
-            login_command("codex", r"C:\Users\me\AppData\Roaming\npm\codex.cmd", Os::Windows).as_deref(),
+            login_command("claude", r"C:\Users\me\.local\bin\claude.exe", Os::Windows, true).as_deref(),
+            Some(r"& 'C:\Users\me\.local\bin\claude.exe' auth login --claudeai"),
+        );
+        assert_eq!(
+            login_command("codex", r"C:\Users\me\AppData\Roaming\npm\codex.cmd", Os::Windows, true).as_deref(),
             Some(r"& 'C:\Users\me\AppData\Roaming\npm\codex.cmd' login"),
         );
         assert_eq!(
-            login_command("claude", "/home/o'neil/.local/bin/claude", Os::Linux).as_deref(),
+            login_command("claude", "/home/o'neil/.local/bin/claude", Os::Linux, false).as_deref(),
             Some(r"'/home/o'\''neil/.local/bin/claude'"),
         );
-        assert_eq!(login_command("openai-api", "/x", Os::Linux), None);
+        assert_eq!(login_command("openai-api", "/x", Os::Linux, true), None);
     }
 
     #[test]

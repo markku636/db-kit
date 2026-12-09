@@ -1,3 +1,12 @@
+## v0.61.0
+
+AI 訂閱帳號：
+
+- **AI 設定新增「訂閱帳號」區塊**：Claude Code 與 OpenAI Codex 各一列，顯示目前綁定的帳號 email、方案（Claude Max / Pro、ChatGPT Plus / Pro…）、組織與登入方式；可直接按「安裝」「登入並綁定訂閱」「切換帳號」「登出」，登入在看得見的終端機視窗進行，切回 App 自動更新。
+- **登出不必開終端機**：直接執行 `claude auth logout` / `codex logout`，登出前會提醒這台電腦上自己在終端機用的 CLI 也會一起登出。
+- **Claude 登入改用 `claude auth login --claudeai`**：明確綁定 Claude 訂閱，而不是 Console 的 API 計費；舊版 CLI 仍退回原本的首次啟動登入。
+- **登入狀態以 CLI 自己的回報為準**：先前只看憑證檔在不在，訂閱 token 過期後面板仍顯示「已登入」、實際每次呼叫都失敗；macOS 的 Claude 憑證在 Keychain，也不再誤判成未登入。環境變數（`ANTHROPIC_API_KEY`、`CODEX_API_KEY` 等）提供金鑰時會標示出來。
+
 ## v0.60.5
 
 更新與發版：

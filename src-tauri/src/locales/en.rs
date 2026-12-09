@@ -2356,6 +2356,11 @@ pub fn lookup(zh: &str) -> Option<&'static str> {
         "filter 必須是文件物件" => "filter must be a document object",
         "索引欄位「{field}」重複" => "Duplicate index field: {field}",
         "請輸入與原名稱不同的新集合名稱" => "Enter a new collection name different from the current one",
+        // AI 訂閱帳號（agent_account / agent_logout）
+        "使用環境變數 {key}（優先於訂閱登入）" => "Using the {key} environment variable (takes precedence over the subscription sign-in)",
+        "偵測到環境變數 {key}" => "Environment variable {key} detected",
+        "無法執行 {cli} 登出，請自行在終端機執行：{cmd}" => "Could not run the {cli} sign-out; run this in a terminal yourself: {cmd}",
+        "登出失敗：{msg}" => "Sign-out failed: {msg}",
         _ => return None,
     })
 }

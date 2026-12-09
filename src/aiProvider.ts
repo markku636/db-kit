@@ -37,7 +37,7 @@ export const PROVIDERS: readonly ProviderMeta[] = [
     kind: "cli",
     cli: "claude",
     installDocs: "https://code.claude.com/docs/en/setup",
-    loginCmd: "claude",
+    loginCmd: "claude auth login",
   },
   {
     id: "codex",

@@ -702,6 +702,14 @@ metadata:
     agent_detect: ({ provider } = {}) => (fx.AGENT_STATUS
       ? { ...fx.AGENT_STATUS, provider: provider ?? fx.AGENT_STATUS.provider }
       : { available: true, provider: "claude", version: "2.0.0", path: "claude", models: [], note: null }),
+    // AI 設定的「訂閱帳號」區塊：Claude 已登入（Max），Codex 未登入；登出後回未登入。
+    agent_account: ({ provider } = {}) => (provider === "codex"
+      ? { provider: "codex", installed: true, logged_in: false, method: null, email: null, plan: null, org: null, can_logout: false, note: null }
+      : { provider: "claude", installed: true, logged_in: true, method: "subscription", email: "dev@example.com", plan: "Claude Max", org: "Example Org", can_logout: true, note: null }),
+    agent_logout: ({ provider } = {}) => ({ provider, installed: true, logged_in: false, method: null, email: null, plan: null, org: null, can_logout: false, note: null }),
+    // AI 設定的 API 金鑰狀態：瀏覽器裡沒有 keychain，一律「未設定」。
+    llm_key_status: () => false,
+    set_conn_readonly: () => null,
     agent_cancel: () => { aiCancelled = true; return null; },
     // 串流回覆：一小段一小段 emit，讓截圖 / 冒煙檢查看到的是真的串流渲染路徑。
     agent_send: ({ reqId, mode, prompt }) => {

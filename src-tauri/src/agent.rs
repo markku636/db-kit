@@ -30,6 +30,7 @@ use tauri::{AppHandle, Emitter, State};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 
+use crate::agent_account::{self as account, AgentAccount, AuthMethod};
 use crate::agent_setup::{self, Os};
 use crate::commands::AppState;
 use crate::dbtools::DbToolCtx;
@@ -120,6 +121,8 @@ pub struct AgentStatus {
     db_tools: Option<String>,
     /// 這台機器上的官方安裝指令（CLI 供應商才有）：面板照抄顯示，「在終端機安裝」跑的也是這一行。
     install_cmd: Option<String>,
+    /// CLI 供應商的帳號狀態（登入方式、email、方案）；API 供應商為 `None`。
+    account: Option<AgentAccount>,
 }
 
 /// 推送給前端的串流事件（事件名 `agent-stream`）。扁平結構，欄位依 kind 取捨。
@@ -315,32 +318,139 @@ fn env_set(key: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// 是否已具備可用憑證：env 的 API key，或本機 CLI 的登入憑證檔。
-fn logged_in(provider: Provider) -> bool {
-    match provider {
+/// 跑一次 CLI 子指令並收集 stdout + stderr（帳號偵測 / 登出用）。逾時或無法啟動回 `None`。
+async fn run_capture(bin: &AgentBin, args: &[&str]) -> Option<(bool, String)> {
+    let mut c = make_cmd(bin);
+    c.args(args).stdin(Stdio::null()).kill_on_drop(true);
+    let out = tokio::time::timeout(std::time::Duration::from_secs(20), c.output()).await.ok()?.ok()?;
+    let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
+    let err = String::from_utf8_lossy(&out.stderr);
+    if !err.trim().is_empty() {
+        text.push('\n');
+        text.push_str(&err);
+    }
+    Some((out.status.success(), text))
+}
+
+/// Claude Code 的設定資料夾：`CLAUDE_CONFIG_DIR` 覆寫，否則 `~/.claude`。
+fn claude_config_dir() -> Option<PathBuf> {
+    std::env::var_os("CLAUDE_CONFIG_DIR")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| home_dir().map(|h| h.join(".claude")))
+}
+
+/// `.claude.json`（帳號資訊）：有 `CLAUDE_CONFIG_DIR` 時在它裡面，否則在家目錄。
+fn claude_json_path() -> Option<PathBuf> {
+    match std::env::var_os("CLAUDE_CONFIG_DIR").filter(|v| !v.is_empty()) {
+        Some(d) => Some(PathBuf::from(d).join(".claude.json")),
+        None => home_dir().map(|h| h.join(".claude.json")),
+    }
+}
+
+/// Codex 的設定資料夾：`CODEX_HOME` 覆寫，否則 `~/.codex`。
+fn codex_home() -> Option<PathBuf> {
+    std::env::var_os("CODEX_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| home_dir().map(|h| h.join(".codex")))
+}
+
+fn read_small(path: &Path) -> Option<String> {
+    // 帳號檔不會大；設上限避免讀到奇怪的大檔。
+    let meta = std::fs::metadata(path).ok()?;
+    if meta.len() > 4 * 1024 * 1024 {
+        return None;
+    }
+    std::fs::read_to_string(path).ok()
+}
+
+/// `claude auth status --json`；舊版 CLI（沒有 `auth` 子指令）回 `None`。
+async fn claude_status(bin: &AgentBin) -> Option<account::ClaudeStatus> {
+    let (_, out) = run_capture(bin, &["auth", "status", "--json"]).await?;
+    account::parse_claude_status(&out)
+}
+
+/// 偵測 CLI 供應商的帳號狀態。`bin` 為 `None` 代表沒裝：只看環境變數。
+async fn account_of(p: Provider, bin: Option<&AgentBin>) -> AgentAccount {
+    let mut a = AgentAccount { provider: p.id().to_string(), installed: bin.is_some(), ..Default::default() };
+    match p {
         Provider::Claude => {
-            if env_set("ANTHROPIC_API_KEY") {
-                return true;
+            let env_key = ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"].into_iter().find(|k| env_set(k));
+            let status = match bin {
+                Some(b) => claude_status(b).await,
+                None => None,
+            };
+            match &status {
+                Some(s) => {
+                    a.logged_in = s.logged_in;
+                    a.method = s.method;
+                    a.email = s.email.clone();
+                    a.org = s.org.clone();
+                    a.plan = s.subscription.as_deref().and_then(account::claude_plan_label);
+                }
+                // 舊版 CLI：退回看憑證檔。
+                None if bin.is_some() => {
+                    a.logged_in = claude_config_dir().map(|d| d.join(".credentials.json").exists()).unwrap_or(false);
+                    a.method = a.logged_in.then_some(AuthMethod::Subscription);
+                }
+                None => {}
             }
-            home_dir()
-                .map(|h| h.join(".claude").join(".credentials.json").exists())
-                .unwrap_or(false)
+            a.can_logout = a.logged_in;
+            if a.logged_in && a.method == Some(AuthMethod::Subscription) {
+                // CLI 沒給的帳號細節從本機設定檔補（不連網）。
+                if let Some(text) = claude_json_path().and_then(|p| read_small(&p)) {
+                    let (email, org, org_type) = account::claude_oauth_account(&text);
+                    a.email = a.email.take().or(email);
+                    a.org = a.org.take().or(org);
+                    if a.plan.is_none() {
+                        a.plan = org_type.as_deref().and_then(account::claude_plan_label);
+                    }
+                }
+                if a.plan.is_none() {
+                    let dir = status.as_ref().and_then(|s| s.config_dir.clone()).map(PathBuf::from).or_else(claude_config_dir);
+                    a.plan = dir
+                        .and_then(|d| read_small(&d.join(".credentials.json")))
+                        .and_then(|t| account::claude_credentials_plan(&t))
+                        .and_then(|s| account::claude_plan_label(&s));
+                }
+            }
+            if let Some(k) = env_key {
+                a.logged_in = true;
+                a.method = Some(AuthMethod::Env);
+                a.note = Some(tf!("使用環境變數 {key}（優先於訂閱登入）", key = k));
+            }
         }
         Provider::Codex => {
-            if env_set("CODEX_API_KEY") || env_set("OPENAI_API_KEY") {
-                return true;
+            if let Some(b) = bin {
+                if let Some((ok, text)) = run_capture(b, &["login", "status"]).await {
+                    let (logged_in, method) = account::parse_codex_status(&text, ok);
+                    a.logged_in = logged_in;
+                    a.method = method;
+                } else {
+                    a.logged_in = codex_home().map(|d| d.join("auth.json").exists()).unwrap_or(false);
+                }
             }
-            // `codex login` 會把憑證寫進 $CODEX_HOME/auth.json（預設 ~/.codex）。
-            let dir = std::env::var_os("CODEX_HOME")
-                .map(PathBuf::from)
-                .or_else(|| home_dir().map(|h| h.join(".codex")));
-            dir.map(|d| d.join("auth.json").exists()).unwrap_or(false)
+            a.can_logout = a.logged_in;
+            if a.logged_in {
+                if let Some(text) = codex_home().and_then(|d| read_small(&d.join("auth.json"))) {
+                    let (method, email, plan) = account::codex_auth_info(&text);
+                    a.method = a.method.or(method);
+                    a.email = email;
+                    a.plan = plan;
+                }
+            }
+            if let Some(k) = ["CODEX_API_KEY", "OPENAI_API_KEY"].into_iter().find(|k| env_set(k)) {
+                if !a.logged_in {
+                    a.logged_in = true;
+                    a.method = Some(AuthMethod::Env);
+                }
+                a.note = Some(tf!("偵測到環境變數 {key}", key = k));
+            }
         }
-        // API 供應商：keychain / env 有金鑰即可用（地端端點另在 agent_detect 放行）。
-        Provider::AnthropicApi | Provider::OpenAiApi => {
-            provider.llm_kind().and_then(crate::llm::resolve_key).is_some()
-        }
+        Provider::AnthropicApi | Provider::OpenAiApi => {}
     }
+    a
 }
 
 async fn cli_version(bin: &AgentBin) -> Option<String> {
@@ -1005,6 +1115,7 @@ pub async fn agent_detect(provider: Option<String>, base_url: Option<String>) ->
             // HTTP 供應商的資料庫工具內建在 Rust 工具迴圈裡，不需要外部程式。
             db_tools: Some("builtin".to_string()),
             install_cmd: None,
+            account: None,
         };
     }
     // CLI 供應商的資料庫工具靠 `dbk mcp`；一併回報找得到與否，讓面板能提示「需要 dbk」。
@@ -1012,26 +1123,32 @@ pub async fn agent_detect(provider: Option<String>, base_url: Option<String>) ->
     let install_cmd = agent_setup::install_command(p.id(), Os::current()).map(String::from);
     match resolve_bin(p).await {
         Some(bin) => {
-            let version = cli_version(&bin).await;
+            // 版本與帳號各要起一次 CLI（node 啟動要一兩秒），並行跑。
+            let (version, acc) = tokio::join!(cli_version(&bin), account_of(p, Some(&bin)));
             AgentStatus {
                 provider: p.id().to_string(),
                 installed: version.is_some(),
                 version,
-                logged_in: logged_in(p),
+                logged_in: acc.logged_in,
                 path: Some(bin.display),
                 db_tools,
                 install_cmd,
+                account: Some(acc),
             }
         }
-        None => AgentStatus {
-            provider: p.id().to_string(),
-            installed: false,
-            version: None,
-            logged_in: logged_in(p),
-            path: None,
-            db_tools,
-            install_cmd,
-        },
+        None => {
+            let acc = account_of(p, None).await;
+            AgentStatus {
+                provider: p.id().to_string(),
+                installed: false,
+                version: None,
+                logged_in: acc.logged_in,
+                path: None,
+                db_tools,
+                install_cmd,
+                account: Some(acc),
+            }
+        }
     }
 }
 
@@ -1045,7 +1162,11 @@ pub async fn agent_setup_terminal(provider: Option<String>, action: String) -> A
     let command = match action.as_str() {
         "install" => agent_setup::install_command(p.id(), os).map(String::from),
         "login" => match resolve_bin(p).await {
-            Some(bin) => agent_setup::login_command(p.id(), &bin.display, os),
+            Some(bin) => {
+                // 新版 Claude Code 有 `auth login --claudeai`（明確綁定 Claude 訂閱）；舊版退回首次啟動登入。
+                let modern = p != Provider::Claude || claude_status(&bin).await.is_some();
+                agent_setup::login_command(p.id(), &bin.display, os, modern)
+            }
             None => {
                 return Err(AppError::Query(tf!("找不到 {cli} CLI，請先安裝並以你的訂閱帳號登入", cli = p.exe())));
             }
@@ -1062,6 +1183,41 @@ pub async fn agent_setup_terminal(provider: Option<String>, action: String) -> A
     agent_setup::open_terminal(&script, &home, &std::env::temp_dir()).map_err(|e| {
         AppError::Query(tf!("無法開啟終端機（{e}），請自行在終端機執行：{cmd}", e = e, cmd = command))
     })
+}
+
+/// 讀取 CLI 供應商（claude / codex）目前的帳號狀態：登入方式、email、方案。
+#[tauri::command]
+pub async fn agent_account(provider: Option<String>) -> AgentAccount {
+    let p = Provider::parse(provider.as_deref());
+    let bin = resolve_bin(p).await;
+    account_of(p, bin.as_ref()).await
+}
+
+/// 登出 CLI 供應商（`claude auth logout` / `codex logout`），回傳登出後的帳號狀態。
+/// 不需要終端機：兩者都是非互動指令。注意這會登出整台電腦上的 CLI（同一份憑證）。
+#[tauri::command]
+pub async fn agent_logout(provider: Option<String>) -> AppResult<AgentAccount> {
+    let p = Provider::parse(provider.as_deref());
+    let args: &[&str] = match p {
+        Provider::Claude => &["auth", "logout"],
+        Provider::Codex => &["logout"],
+        Provider::AnthropicApi | Provider::OpenAiApi => {
+            return Err(AppError::Query(t!("這個供應商不需要在終端機安裝或登入").to_string()));
+        }
+    };
+    let bin = resolve_bin(p)
+        .await
+        .ok_or_else(|| AppError::Query(tf!("找不到 {cli} CLI，請先安裝並以你的訂閱帳號登入", cli = p.exe())))?;
+    let (ok, out) = run_capture(&bin, args)
+        .await
+        .ok_or_else(|| AppError::Query(tf!("無法執行 {cli} 登出，請自行在終端機執行：{cmd}", cli = p.exe(), cmd = format!("{} {}", p.exe(), args.join(" ")))))?;
+    let acc = account_of(p, Some(&bin)).await;
+    // Codex 沒登入時 `logout` 會回非 0；只要結果是「已登出」就算成功。
+    if !ok && acc.can_logout {
+        let msg = out.trim();
+        return Err(AppError::Query(tf!("登出失敗：{msg}", msg = if msg.is_empty() { "?" } else { msg })));
+    }
+    Ok(acc)
 }
 
 /// 送出一次問答（多輪以 session_id 串接：Claude 走 `--resume`、Codex 走 `exec resume`）。
