@@ -4829,14 +4829,19 @@ const CASES = {
     check("差異預覽不再呼叫模型（沒有重新生成）", (await page.getByRole("button", { name: "重新生成" }).count()) === 0);
   },
 
-  // AI 資源庫：設定 → 開啟 AI 資源庫 → 分頁排成「人設 ＋ 技能 ＋ 提示範本 → 送給 AI」、運作方式說明誰用到什麼 →
+  // AI 資源庫：設定 → AI 與整合 → AI 資源庫（平鋪在右側）→ 分頁排成「人設 ＋ 技能 ＋ 提示範本 → 送給 AI」、運作方式說明誰用到什麼 →
   // 內建項目直接可改（沒存就換分頁會先問）→ 技能標示用在哪裡、點預載它的人設會跳過去 → 範本預覽帶出鎖定的契約 →
   // 來源與同步分頁列出同步計畫。
   async "ai-library-dialog"(page) {
     await page.getByRole("button", { name: /設定/ }).first().click();
     await sleep(600);
-    await page.getByRole("button", { name: /開啟 AI 資源庫/ }).first().click();
+    // 設定「AI 與整合」改為二級選單：AI 資源庫直接平鋪在右側，不另外彈窗。
+    await page.getByRole("button", { name: "AI 與整合", exact: true }).click();
+    await sleep(200);
+    const lib = page.locator('[role="dialog"]').last();
+    await lib.getByRole("button", { name: "AI 資源庫", exact: true }).click();
     await page.waitForFunction(() => document.body.innerText.includes("正式環境守門員"), null, { timeout: 8000 }).catch(() => {});
+    check("AI 資源庫平鋪在設定右側，沒有第二層彈窗", (await page.getByRole("dialog").count()) === 1 && (await lib.innerText()).includes("AI 扮演誰"));
     let body = await page.locator("body").innerText();
     check("資源庫列出內建 DBA 人設", body.includes("正式環境守門員") && body.includes("效能調校 DBA"), body.replace(/\s+/g, " ").slice(0, 300));
     check("資料模型架構師、DBA 導師已不內建", !body.includes("資料模型架構師") && !body.includes("dba-mentor"));
@@ -4872,20 +4877,12 @@ const CASES = {
     // 不按 Esc（會連資源庫一起關掉）：點選單的背板收掉。
     await page.locator(String.raw`div.fixed.inset-0.z-\[89\]`).last().click({ position: { x: 5, y: 5 } });
     await sleep(150);
-    // 從設定開的：資源庫疊在設定對話框上面，取最後一個 dialog。
-    const lib = page.locator('[role="dialog"]').last();
-    // 以前 shell 進場動畫用 forwards、終點的 transform 留在 shell 上，裡面再開的對話框會以外層 shell 為定位基準、
-    // 右半截出界。等進場動畫跑完再量。
     await sleep(300);
-    // 外層 shell 帶著 transform（動畫中途、或日後任何會建立定位基準的樣式）時也不能偏掉：對話框掛在 body 上（issue #8）。
-    await page.locator('[role="dialog"]').first().evaluate((el) => { el.style.transform = "translateY(0.5px)"; });
-    await sleep(100);
     const box = await lib.boundingBox();
     const vw = page.viewportSize()?.width ?? 0;
-    check("從設定裡開的資源庫整個在視窗內", !!box && box.x >= 0 && box.x + box.width <= vw + 1, JSON.stringify({ box, vw }));
-    const libClose = await lib.getByRole("button", { name: "關閉", exact: true }).first().boundingBox();
-    check("資源庫的關閉鈕看得到", !!libClose && libClose.x + libClose.width <= vw + 1, JSON.stringify({ libClose, vw }));
-    await page.locator('[role="dialog"]').first().evaluate((el) => { el.style.transform = ""; });
+    check("從設定裡的資源庫整個在視窗內", !!box && box.x >= 0 && box.x + box.width <= vw + 1, JSON.stringify({ box, vw }));
+    const footerClose = await lib.getByRole("button", { name: "關閉", exact: true }).first().boundingBox();
+    check("設定的關閉鈕看得到", !!footerClose && footerClose.x + footerClose.width <= vw + 1, JSON.stringify({ footerClose, vw }));
     const persona = lib.locator("textarea").first();
     check("內建人設可以直接編輯", await persona.isEditable());
     check("內建項目的存檔鈕說明會存成自訂版本", (await lib.getByRole("button", { name: "儲存為自訂版本" }).count()) === 1);
@@ -4942,12 +4939,12 @@ const CASES = {
     body = await page.locator("body").innerText();
     check("同步計畫列出新增與衝突", body.includes("dba-senior.md") && body.includes("衝突（略過）"));
     check("同步計畫附上 MCP 註冊提示", body.includes("claude mcp add dbkit"));
-    // 點資源庫外面的空白處：關掉的是資源庫本身，設定對話框留著。
-    await page.mouse.click(4, Math.round((page.viewportSize()?.height ?? 600) / 2));
-    await sleep(300);
+    // 切回二級選單的「AI 助手」：右側直接顯示 AI 設定，不必再開彈窗。
+    await lib.getByRole("button", { name: "AI 助手", exact: true }).click();
+    await sleep(400);
     body = await page.locator("body").innerText();
-    check("點空白處只關掉資源庫、設定還在",
-      !body.includes("AI 扮演誰") && (await page.getByRole("button", { name: /開啟 AI 資源庫/ }).count()) > 0);
+    check("切回 AI 助手：資源庫收起、AI 設定平鋪在右側",
+      !body.includes("AI 扮演誰") && body.includes("使用中的供應商") && (await page.getByRole("dialog").count()) === 1);
   },
 
   // 助手的技能收成工具列上的一顆按鈕（帶啟用數），點了才開 AI 資源庫的「技能」分頁：勾選框在列表上，
@@ -5237,16 +5234,19 @@ const CASES = {
   async "mcp-setup"(page) {
     await page.getByRole("button", { name: "設定", exact: true }).first().click();
     await sleep(400);
-    const fromSettings = page.getByRole("button", { name: "設定 MCP…", exact: true });
-    check("設定頁有「設定 MCP…」", (await fromSettings.count()) > 0);
-    await fromSettings.first().click();
+    // AI 與整合 → MCP 伺服器：設定直接平鋪在右側，不再另開彈窗。
+    await page.getByRole("button", { name: "AI 與整合", exact: true }).click();
+    await page.getByRole("button", { name: "MCP 伺服器", exact: true }).click();
     let dlg = page.locator('[role="dialog"]').last();
     await dlg.getByText("設定內容", { exact: true }).waitFor({ timeout: 6000 }).catch(() => {});
     await sleep(400);
+    check("設定頁直接把 MCP 設定平鋪在右側",
+      (await page.getByRole("dialog").count()) === 1 && (await dlg.innerText()).includes("開放哪些連線"));
     let snippet = await dlg.locator("pre").first().innerText();
     check("從設定頁開：多連線模式，片段沒有 --conn", snippet.includes('"mcp"') && !snippet.includes("--conn"), snippet);
     await page.keyboard.press("Escape");
     await sleep(300);
+    check("按 Esc 關閉設定", (await page.getByRole("dialog").count()) === 0);
 
     await page.getByText("prod-mysql", { exact: true }).first().click({ button: "right" });
     await sleep(300);

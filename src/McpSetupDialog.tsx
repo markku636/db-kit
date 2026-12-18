@@ -22,11 +22,24 @@ import {
 
 const errText = (e: unknown) => (e as { message?: string })?.message ?? String(e);
 
-export default function McpSetupDialog() {
+export default function McpSetupDialog({
+  embedded = false,
+  active,
+  presetConn: presetConnProp,
+}: {
+  /** 嵌進設定右側子頁：不包 Modal、不顯示「關閉」鈕。 */
+  embedded?: boolean;
+  /** 內嵌時由外層控制載入時機；未傳則沿用 useMcpDialog 的 open。 */
+  active?: boolean;
+  /** 從連線右鍵進來時預選的連線；設定頁內嵌時固定為 null。 */
+  presetConn?: string | null;
+} = {}) {
   const t = useT();
-  const open = useMcpDialog((s) => s.open);
-  const presetConn = useMcpDialog((s) => s.connId);
+  const storeOpen = useMcpDialog((s) => s.open);
+  const storePresetConn = useMcpDialog((s) => s.connId);
   const close = useMcpDialog((s) => s.close);
+  const open = active ?? storeOpen;
+  const presetConn = presetConnProp !== undefined ? presetConnProp : storePresetConn;
   const connections = useStore((s) => s.connections);
 
   const [info, setInfo] = useState<McpSetupInfo | null>(null);
@@ -157,32 +170,26 @@ export default function McpSetupDialog() {
   const sectionTitle = "text-sm font-medium text-fg/90 flex items-center gap-2";
   const hint = "text-xs text-fg/50 leading-relaxed";
 
-  return (
-    <Modal
-      open={open}
-      onClose={close}
-      title={t("MCP 伺服器（接到 AI 工具）")}
-      icon={PlugZap}
-      size="lg"
-      footer={
-        <>
-          {preview?.installed && (
-            <Button variant="ghost" icon={Trash2} disabled={busy} onClick={uninstall}>{t("從設定移除")}</Button>
-          )}
-          <div className="flex-1" />
-          <Button variant="ghost" onClick={close}>{t("關閉")}</Button>
-          <Button
-            variant="primary"
-            disabled={busy || !preview || client === "json" || (preview.dbkMissing && !useHttp)}
-            title={client === "json" ? t("通用 JSON 沒有固定的設定檔，請複製後自行貼上") : undefined}
-            onClick={install}
-          >
-            {preview?.installed ? t("更新設定檔") : t("寫入設定檔")}
-          </Button>
-        </>
-      }
-    >
-      <div className="space-y-5">
+  const actions = (
+    <>
+      {preview?.installed && (
+        <Button variant="ghost" icon={Trash2} disabled={busy} onClick={uninstall}>{t("從設定移除")}</Button>
+      )}
+      <div className="flex-1" />
+      {!embedded && <Button variant="ghost" onClick={close}>{t("關閉")}</Button>}
+      <Button
+        variant="primary"
+        disabled={busy || !preview || client === "json" || (preview.dbkMissing && !useHttp)}
+        title={client === "json" ? t("通用 JSON 沒有固定的設定檔，請複製後自行貼上") : undefined}
+        onClick={install}
+      >
+        {preview?.installed ? t("更新設定檔") : t("寫入設定檔")}
+      </Button>
+    </>
+  );
+
+  const content = (
+    <>
         <p className={hint}>
           {t("讓 Claude Code、Codex、Cursor 等 AI 工具透過 MCP 直接查你的資料庫、在 SSH 主機上執行指令。設定檔只放連線代號，密碼仍留在系統金鑰圈；預設唯讀。")}
         </p>
@@ -409,7 +416,26 @@ export default function McpSetupDialog() {
             </>
           )}
         </section>
+    </>
+  );
+  if (embedded) {
+    return (
+      <div className="space-y-5">
+        {content}
+        <div className="pt-4 border-t border-fg/10 flex items-center gap-2">{actions}</div>
       </div>
+    );
+  }
+  return (
+    <Modal
+      open={open}
+      onClose={close}
+      title={t("MCP 伺服器（接到 AI 工具）")}
+      icon={PlugZap}
+      size="lg"
+      footer={actions}
+    >
+      <div className="space-y-5">{content}</div>
     </Modal>
   );
 }

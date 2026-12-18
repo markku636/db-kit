@@ -134,7 +134,7 @@ const SchemaReviewDialog = lazyOverlay(() => import("./SchemaReviewDialog"));
 //      隨 SqlEditor / MongoQueryEditor 的 chunk 延後載入（manualChunks 見 vite.config.ts）。----
 const ConnectionDialog = lazyOverlay(() => import("./ConnectionDialog"));
 const AiLibraryDialog = lazyOverlay(() => import("./AiLibraryDialog"));
-const McpSetupDialog = lazyOverlay(() => import("./McpSetupDialog"));
+const McpSetupDialog = lazyOverlay<{ embedded?: boolean; active?: boolean; presetConn?: string | null }>(() => import("./McpSetupDialog"));
 const ExportConnectionsDialog = lazyOverlay(() => import("./ExportConnectionsDialog"));
 const BackupDialog = lazyOverlay(() => import("./BackupDialog"));
 const ErDiagram = lazyOverlay(() => import("./ErDiagram"));
@@ -789,12 +789,10 @@ function SettingsDialog({ open, onClose }: { open: boolean; onClose: () => void 
   const setLang = useLang((s) => s.setLang);
   const [guard, setGuard] = useState<QueryGuard>(loadQueryGuard);
   const [autoUpdate, setAutoUpdate] = useState<boolean>(autoCheckEnabled);
-  const [aiLibOpen, setAiLibOpen] = useState(false);
-  const [aiSettingsOpen, setAiSettingsOpen] = useState(false);
-  // 設定對話框常駐不卸載：關掉設定時一併收起資源庫，否則下次開設定會直接跳出上次沒關的資源庫。
-  useEffect(() => {
-    if (!open) { setAiLibOpen(false); setAiSettingsOpen(false); }
-  }, [open]);
+  // AI 與整合的二級選單；資源庫有未存修改時，離開前要先確認（與原本彈窗關閉時一致）。
+  const [aiTab, setAiTab] = useState<"assistant" | "library" | "mcp" | "tenon">("assistant");
+  const [aiLibDirty, setAiLibDirty] = useState(false);
+  useEffect(() => { if (!open) setAiLibDirty(false); }, [open]);
   const themeId = useTheme((s) => s.themeId);
   const setThemeId = useTheme((s) => s.setThemeId);
   const uiFontSize = useUiFont((s) => s.size);
@@ -830,32 +828,76 @@ function SettingsDialog({ open, onClose }: { open: boolean; onClose: () => void 
     { id: "ai", label: t("AI 與整合"), icon: Sparkles },
     { id: "advanced", label: t("進階"), icon: Cog },
   ];
+  const aiTabs: { id: typeof aiTab; label: string; icon: LucideIcon }[] = [
+    { id: "assistant", label: t("AI 助手"), icon: Sparkles },
+    { id: "library", label: t("AI 資源庫"), icon: Library },
+    { id: "mcp", label: t("MCP 伺服器"), icon: PlugZap },
+    { id: "tenon", label: t("Tenon 裝置目錄"), icon: Network },
+  ];
+  // 資源庫的未存修改：切換任何設定分類 / 子頁或關閉設定前先確認，避免靜默丟掉編輯。
+  const confirmDiscardAiLib = async () => {
+    if (!(section === "ai" && aiTab === "library" && aiLibDirty)) return true;
+    const ok = await uiConfirm(t("有未儲存的修改，要捨棄嗎？"), { title: t("未儲存的修改"), danger: true, confirmText: t("捨棄") });
+    if (ok) setAiLibDirty(false);
+    return ok;
+  };
+  const navigateSettings = async (fn: () => void) => {
+    if (!(await confirmDiscardAiLib())) return;
+    fn();
+  };
+  const closeSettings = async () => {
+    if (!(await confirmDiscardAiLib())) return;
+    onClose();
+  };
 
   return (
     <Modal
       open={open}
-      onClose={onClose}
+      onClose={() => void closeSettings()}
       title={t("設定")}
       icon={Cog}
-      size="xl"
+      size={section === "ai" && aiTab === "library" ? "full" : "xl"}
       className="!h-[min(82vh,780px)]"
       bodyClassName="p-0 flex min-h-0"
-      footer={<Button variant="ghost" onClick={onClose}>{t("關閉")}</Button>}
+      footer={<Button variant="ghost" onClick={() => void closeSettings()}>{t("關閉")}</Button>}
     >
       <div className="flex w-full min-h-0">
         <nav className="w-44 shrink-0 border-r border-fg/10 bg-app/30 p-2 space-y-1 overflow-auto"
           aria-label={t("設定分類")}>
           {navItems.map((n) => (
-            <button key={n.id} type="button" onClick={() => setSection(n.id)}
-              aria-current={section === n.id ? "true" : undefined}
-              className={`w-full flex items-center gap-2 px-2.5 py-2 rounded text-left text-sm ${
-                section === n.id ? "bg-accent/15 text-fg" : "text-fg/60 hover:bg-fg/5"
-              }`}>
-              <Icon icon={n.icon} size={15} /> {n.label}
-            </button>
+            <div key={n.id}>
+              <button type="button"
+                onClick={() => { if (section !== n.id) void navigateSettings(() => setSection(n.id)); }}
+                aria-current={section === n.id ? "true" : undefined}
+                aria-expanded={n.id === "ai" ? section === "ai" : undefined}
+                className={`w-full flex items-center gap-2 px-2.5 py-2 rounded text-left text-sm ${
+                  section === n.id ? "bg-accent/15 text-fg" : "text-fg/60 hover:bg-fg/5"
+                }`}>
+                <Icon icon={n.icon} size={15} /> {n.label}
+                {n.id === "ai" && (
+                  <Icon icon={ChevronRight} size={12} className={`ml-auto text-fg/35 transition-transform ${section === "ai" ? "rotate-90" : ""}`} />
+                )}
+              </button>
+              {n.id === "ai" && section === "ai" && (
+                <div className="mt-1 ml-3 pl-2 border-l border-fg/10 space-y-0.5">
+                  {aiTabs.map((a) => (
+                    <button key={a.id} type="button"
+                      onClick={() => { if (aiTab !== a.id) void navigateSettings(() => setAiTab(a.id)); }}
+                      aria-current={aiTab === a.id ? "true" : undefined}
+                      className={`w-full flex items-center gap-2 px-2 py-1.5 rounded text-left text-xs ${
+                        aiTab === a.id ? "bg-accent/10 text-fg" : "text-fg/55 hover:bg-fg/5"
+                      }`}>
+                      <Icon icon={a.icon} size={13} /> {a.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           ))}
         </nav>
-        <div className="flex-1 min-w-0 overflow-auto p-5 space-y-4">
+        <div className={`flex-1 min-w-0 min-h-0 ${
+          section === "ai" && aiTab === "library" ? "flex flex-col" : "overflow-auto p-5 space-y-4"
+        }`}>
           {section === "general" && (
             <>
               <div className="space-y-3">
@@ -987,19 +1029,26 @@ function SettingsDialog({ open, onClose }: { open: boolean; onClose: () => void 
             </>
           )}
 
-          {section === "ai" && (
+          {section === "ai" && aiTab === "library" && (
+            <AiLibraryDialog
+              open={open}
+              embedded
+              onClose={() => undefined}
+              onDirtyChange={setAiLibDirty}
+            />
+          )}
+
+          {section === "ai" && aiTab === "assistant" && (
             <>
-              <div className="space-y-3">
-                <div className="text-sm font-medium text-fg/90 flex items-center gap-2">
-                  <Icon icon={Sparkles} size={15} /> {t("AI 助手")}
-                </div>
-                <p className="text-xs text-fg/50 leading-relaxed">
-                  {t("AI 助手的供應商、金鑰、人設與技能集中在「AI 設定」；各 API 供應商可分別設定自己的模型，切換供應商即套用對應模型。")}
-                </p>
-                <Button variant="secondary" icon={Sparkles} onClick={() => setAiSettingsOpen(true)}>
-                  {t("AI 設定…")}
-                </Button>
+              <div className="text-sm font-medium text-fg/90 flex items-center gap-2">
+                <Icon icon={Sparkles} size={15} /> {t("AI 助手")}
               </div>
+              <AiSettingsDialog
+                open={open}
+                embedded
+                onClose={() => undefined}
+                onOpenLibrary={() => setAiTab("library")}
+              />
               <div className="pt-4 border-t border-fg/10 space-y-2">
                 <label className="flex items-start gap-2 text-sm text-fg/80 cursor-pointer select-none">
                   <input type="checkbox" className="mt-0.5" checked={shellAuto}
@@ -1012,31 +1061,19 @@ function SettingsDialog({ open, onClose }: { open: boolean; onClose: () => void 
                   </span>
                 </label>
               </div>
-              <div className="pt-4 border-t border-fg/10 space-y-2">
-                <div className="text-sm font-medium text-fg/90 flex items-center gap-2">
-                  <Icon icon={Library} size={15} /> {t("AI 資源庫")}
-                </div>
-                <p className="text-xs text-fg/50 leading-relaxed">
-                  {t("AI 助手與 DBA 審查用的人設、技能與提示範本都是可編輯的 Markdown 檔，格式相容 Claude Code / Codex；可覆蓋內建版本、加入團隊資料夾，並一鍵同步過去。")}
-                </p>
-                <Button variant="secondary" icon={Library} onClick={() => setAiLibOpen(true)}>
-                  {t("開啟 AI 資源庫…")}
-                </Button>
-              </div>
-              <div className="pt-4 border-t border-fg/10 space-y-2">
-                <div className="text-sm font-medium text-fg/90 flex items-center gap-2">
-                  <Icon icon={PlugZap} size={15} /> {t("MCP 伺服器")}
-                </div>
-                <p className="text-xs text-fg/50 leading-relaxed">
-                  {t("把資料庫接到 Claude Code、Codex、Cursor、VS Code 等 AI 工具：可選全部連線或單一連線、資料庫與 SSH 主機，一鍵寫進它們的設定，或在背景開一個本機 HTTP 伺服器。")}
-                </p>
-                <Button variant="secondary" icon={PlugZap} onClick={() => { onClose(); useMcpDialog.getState().show(null); }}>
-                  {t("設定 MCP…")}
-                </Button>
-              </div>
-              <TenonSettings />
             </>
           )}
+
+          {section === "ai" && aiTab === "mcp" && (
+            <>
+              <div className="text-sm font-medium text-fg/90 flex items-center gap-2">
+                <Icon icon={PlugZap} size={15} /> {t("MCP 伺服器（接到 AI 工具）")}
+              </div>
+              <McpSetupDialog embedded active={open} presetConn={null} />
+            </>
+          )}
+
+          {section === "ai" && aiTab === "tenon" && <TenonSettings />}
 
           {section === "advanced" && (
             <>
@@ -1047,8 +1084,6 @@ function SettingsDialog({ open, onClose }: { open: boolean; onClose: () => void 
           )}
         </div>
       </div>
-      {aiLibOpen && <AiLibraryDialog open onClose={() => setAiLibOpen(false)} />}
-      {aiSettingsOpen && <AiSettingsDialog open onClose={() => setAiSettingsOpen(false)} />}
     </Modal>
   );
 }

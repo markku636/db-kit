@@ -15,7 +15,19 @@ const AiLibraryDialog = lazyOverlay(() => import("./AiLibraryDialog"));
 //
 // 金鑰只寫進 OS keychain，前端拿不到明文 —— 所以輸入框永遠是空的，
 // 旁邊用「已設定 / 未設定」表示狀態，要換就直接覆寫、要刪就按清除。
-export default function AiSettingsDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+export default function AiSettingsDialog({
+  open,
+  onClose,
+  embedded = false,
+  onOpenLibrary,
+}: {
+  open: boolean;
+  onClose: () => void;
+  /** 嵌進設定對話框右側時不包 Modal；人設與技能仍共用同一份 state。 */
+  embedded?: boolean;
+  /** 設定頁內嵌時改用切換右側子頁，不另外彈 AI 資源庫。 */
+  onOpenLibrary?: () => void;
+}) {
   const t = useT();
   const provider = useAiProvider((s) => s.provider);
   const setProvider = useAiProvider((s) => s.setProvider);
@@ -75,9 +87,8 @@ export default function AiSettingsDialog({ open, onClose }: { open: boolean; onC
   const assistantList = assistantPersonas();
   const assistantName = assistantPersonaName();
 
-  return (
-    <Modal open={open} onClose={onClose} title={t("AI 設定")} icon={Bot} size="lg">
-      <div className="space-y-5">
+  const content = (
+    <div className="space-y-5">
         <section className="space-y-3">
           <div className="text-xs font-medium text-fg/70">{t("使用中的供應商")}</div>
           <Field hint={t("claude / codex 用你自己的訂閱登入；API 供應商需要 Base URL 與金鑰（地端端點可免金鑰）。")}>
@@ -187,7 +198,7 @@ export default function AiSettingsDialog({ open, onClose }: { open: boolean; onC
         <section className="space-y-3 border-t border-fg/10 pt-4">
           <div className="flex items-center gap-2">
             <div className="text-xs font-medium text-fg/70">{t("人設與技能")}</div>
-            <Button className="ml-auto" variant="ghost" icon={Library} onClick={() => setLibOpen(true)}>
+            <Button className="ml-auto" variant="ghost" icon={Library} onClick={() => { if (onOpenLibrary) onOpenLibrary(); else setLibOpen(true); }}>
               {t("開啟 AI 資源庫…")}
             </Button>
           </div>
@@ -225,7 +236,13 @@ export default function AiSettingsDialog({ open, onClose }: { open: boolean; onC
             </div>
           </Field>
         </section>
-      </div>
+    </div>
+  );
+
+  if (embedded) return content;
+  return (
+    <Modal open={open} onClose={onClose} title={t("AI 設定")} icon={Bot} size="lg">
+      {content}
       {libOpen && <AiLibraryDialog open onClose={() => setLibOpen(false)} />}
     </Modal>
   );
