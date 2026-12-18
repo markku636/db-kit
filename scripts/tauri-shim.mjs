@@ -1093,9 +1093,19 @@ metadata:
     ssh_term_resize: () => null,
     ssh_term_close: ({ termId }) => { sshTerms.delete(termId); return null; },
     // 本機終端機：假 shell 只要有提示符 + 回顯就夠讓 UI 測試驗分頁 / 輸入。
-    local_term_open: ({ onOutput }) => {
+    local_term_shells: () => ({
+      default_id: "pwsh",
+      shells: [
+        { id: "pwsh", label: "PowerShell 7+", path: "C:\\Program Files\\PowerShell\\7\\pwsh.exe", kind: "powershell" },
+        { id: "powershell", label: "Windows PowerShell", path: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", kind: "powershell" },
+        { id: "cmd", label: "Command Prompt", path: "C:\\Windows\\System32\\cmd.exe", kind: "cmd" },
+        { id: "git-bash", label: "Git Bash", path: "C:\\Program Files\\Git\\bin\\bash.exe", kind: "git-bash" },
+      ],
+    }),
+    local_term_open: ({ onOutput, shell }) => {
       const send = channelSender(onOutput);
       const id = `local-${++sshSeq}`;
+      window.__DBKIT_LOCAL_SHELL__ = shell ?? null;
       localTerms.set(id, { send, line: "" });
       setTimeout(() => send("db-kit@localhost:~$ "), 40);
       return id;

@@ -1911,6 +1911,8 @@ const vi: Catalog = {
   "目前資料庫": "Cơ sở dữ liệu hiện tại",
   "搜尋資料庫…": "Tìm cơ sở dữ liệu…",
   "找不到符合的資料庫": "Không tìm thấy cơ sở dữ liệu phù hợp",
+  "本機連線": "Kết nối cục bộ",
+  "開啟 {label} 終端機": "Mở terminal {label}",
 };
 
 export default vi;

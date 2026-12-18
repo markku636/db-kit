@@ -7,6 +7,8 @@ export const LOCAL_TAB_PREFIX = "__local__:";
 export interface LocalTab {
   key: string;
   title: string;
+  /** `local_term_shells` 的 shell id；未指定 = 後端預設 shell。 */
+  shell?: string;
 }
 
 export function isLocalTabKey(v: unknown): v is string {

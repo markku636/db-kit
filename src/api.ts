@@ -32,6 +32,20 @@ import { prefixedErrorForConn, pubSubErrorForConn } from "./pubSubFormat";
 
 export type DbKind = "mysql" | "mariadb" | "postgres" | "mongo" | "redis" | "sqlite" | "mssql" | "oracle" | "kafka" | "elastic" | "rabbitmq" | "docker" | "registry" | "harbor" | "kubernetes" | "external";
 
+/** 本機可用的 shell（後端掃 PATH / 常見安裝目錄 / 環境變數後回傳）。 */
+export interface LocalShellInfo {
+  id: string;
+  label: string;
+  path: string;
+  /** powershell / cmd / git-bash / bash / zsh / fish / sh / other */
+  kind: string;
+}
+
+export interface LocalShellList {
+  default_id: string;
+  shells: LocalShellInfo[];
+}
+
 export type SshAuthMethod = "password" | "key";
 
 /**
@@ -2413,8 +2427,9 @@ export const api = {
     invoke<void>("ssh_sessions_layout_save", { folders, order }),
   sshHasStoredPassword: (id: string) => invoke<boolean>("ssh_has_stored_password", { id }),
   // 本機終端機：輸出走 Channel（raw bytes → ArrayBuffer），與 SSH 終端同一套形狀。
-  localTermOpen: (cols: number, rows: number, onOutput: Channel<ArrayBuffer>) =>
-    invoke<string>("local_term_open", { cols, rows, onOutput }),
+  localTermShells: () => invoke<LocalShellList>("local_term_shells"),
+  localTermOpen: (cols: number, rows: number, shell: string | undefined, onOutput: Channel<ArrayBuffer>) =>
+    invoke<string>("local_term_open", { cols, rows, shell: shell ?? null, onOutput }),
   localTermWrite: (termId: string, dataB64: string) => invoke<void>("local_term_write", { termId, dataB64 }),
   localTermSendLine: (termId: string, line: string) => invoke<void>("local_term_send_line", { termId, line }),
   localTermResize: (termId: string, cols: number, rows: number) => invoke<void>("local_term_resize", { termId, cols, rows }),

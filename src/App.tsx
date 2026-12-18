@@ -1,5 +1,5 @@
 import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
-import { api, hostLabel, isContainerKind, onKafkaAlert, isProdConn, missingCredentials, ConnectionConfig, ConnGroup, DbKind, KIND_META, PoolStatus, QueryResult, TableInfo, RoutineInfo, type AppLockStatus, type ExportFormat, type SearchHit, type ErRelation } from "./api";
+import { api, hostLabel, isContainerKind, onKafkaAlert, isProdConn, missingCredentials, ConnectionConfig, ConnGroup, DbKind, KIND_META, PoolStatus, QueryResult, TableInfo, RoutineInfo, type AppLockStatus, type ExportFormat, type SearchHit, type ErRelation, type LocalShellInfo, type LocalShellList } from "./api";
 import { useStore, type SelectedNode } from "./store";
 import { useConnFileSync } from "./useConnFileSync";
 import { useVirtualRows } from "./useVirtualRows";
@@ -311,6 +311,22 @@ export default function App() {
     setSplash("done");
   };
   const { connections, connGroups, connectedIds, activeId } = useStore();
+  // 本機可用的 shell（後端掃 PATH / 常見安裝目錄 / 環境變數）：側欄「本機連線」列出可選。
+  const [localShells, setLocalShells] = useState<LocalShellList | null>(null);
+  useEffect(() => {
+    let alive = true;
+    api.localTermShells()
+      .then((list) => { if (alive) setLocalShells(list); })
+      .catch(() => undefined);
+    return () => { alive = false; };
+  }, []);
+  const openLocalShell = useCallback((shell?: LocalShellInfo) => {
+    useStore.getState().openLocalTab(
+      shell
+        ? { title: shell.label, shell: shell.id }
+        : { title: t("本機終端機") },
+    );
+  }, [t]);
   const savedMgr = useStore((s) => s.savedMgr);
   const reviewRun = useStore((s) => s.reviewRun);
   const spTest = useStore((s) => s.spTest);
@@ -556,6 +572,8 @@ export default function App() {
       <div className="flex-1 flex min-h-0">
         <Sidebar
           width={sidebar.size}
+          localShells={localShells}
+          onOpenLocalShell={(shell) => openLocalShell(shell)}
           onEdit={(c) => setDialog({ initial: c })}
           onNewConnection={(kind, groupId) => setDialog({ initial: null, initialKind: kind, groupId })}
           onEditSsh={(s, folderId) => setSshDialog({ initial: s, folderId: folderId ?? null })}
@@ -565,7 +583,11 @@ export default function App() {
           onLockNow={lockStatus?.password || lockStatus?.biometric ? () => setRelocked(true) : null}
         />
         <Splitter axis="x" onPointerDown={sidebar.onPointerDown} />
-        <MainArea onNewConnection={() => setDialog({ initial: null })} onNewSshSession={() => setSshDialog({ initial: null, folderId: null })} />
+        <MainArea
+          onNewConnection={() => setDialog({ initial: null })}
+          onNewSshSession={() => setSshDialog({ initial: null, folderId: null })}
+          onNewLocalTerminal={() => openLocalShell()}
+        />
         <InfoPanel />
         <AssistantPanel />
       </div>
@@ -616,7 +638,7 @@ export default function App() {
           onClose={() => setDialog(null)}
           onNewSsh={(prefill) => { setDialog(null); setSshDialog({ initial: null, folderId: null, prefill }); }}
           onNewRemoteDesktop={(prefill, protocol) => { setDialog(null); setRdDialog({ initial: null, folderId: null, protocol, prefill }); }}
-          onNewLocalTerminal={() => { setDialog(null); useStore.getState().openLocalTab({ title: t("本機終端機") }); }}
+          onNewLocalTerminal={() => { setDialog(null); openLocalShell(); }}
           onSaved={async (c) => {
             try {
               await api.saveConnection(c);
@@ -1437,7 +1459,7 @@ function MenuItems({ nodes, onClose }: { nodes: MenuNode[]; onClose: () => void 
 /** 側欄某個資料庫種類區塊的摺疊鍵（每個種類各一個）。 */
 const kindSectionKey = (k: DbKind) => `db-kit:connKindCollapsed:${k}`;
 
-function Sidebar({ onEdit, onNewConnection, onEditSsh, onEditRd, onImportRdp, width, onAdvSearch, onLockNow }: { onEdit: (c: ConnectionConfig) => void; onNewConnection: (kind?: DbKind, groupId?: string | null) => void; onEditSsh: (s: SshSession | null, folderId?: string | null) => void; onEditRd: (s: RdSession | null, folderId?: string | null) => void; onImportRdp: () => void; width: number; onAdvSearch: (connId: string, kind: DbKind) => void; onLockNow: (() => void) | null }) {
+function Sidebar({ onEdit, onNewConnection, onEditSsh, onEditRd, onImportRdp, width, onAdvSearch, onLockNow, localShells, onOpenLocalShell }: { onEdit: (c: ConnectionConfig) => void; onNewConnection: (kind?: DbKind, groupId?: string | null) => void; onEditSsh: (s: SshSession | null, folderId?: string | null) => void; onEditRd: (s: RdSession | null, folderId?: string | null) => void; onImportRdp: () => void; width: number; onAdvSearch: (connId: string, kind: DbKind) => void; onLockNow: (() => void) | null; localShells: LocalShellList | null; onOpenLocalShell: (shell: LocalShellInfo) => void }) {
   const t = useT();
   const { connections, connGroups, connectedIds, activeId, setActive, selectedNode, selectNode, readonlyConns, tempUnlocks } = useStore();
   // ---- 連線群組（側欄「種類 > 群組」排版）----
@@ -3247,6 +3269,35 @@ function Sidebar({ onEdit, onNewConnection, onEditSsh, onEditRd, onImportRdp, wi
           </div>
         );
       })()}
+      {/* 本機連線：自動偵測到的 shell（PowerShell 7+ / Windows PowerShell / Command Prompt / Git Bash…）。
+          不依賴任何資料庫或 SSH 設定；單擊即開分頁，直接連到該 shell。 */}
+      {localShells && localShells.shells.length > 0 && (() => {
+        const lq = q.trim().toLowerCase();
+        const shells = localShells.shells.filter((s) =>
+          !lq || s.label.toLowerCase().includes(lq) || s.id.toLowerCase().includes(lq));
+        if (lq && shells.length === 0) return null;
+        return (
+          <div data-local-shells="" className="border-b border-fg/10 py-1">
+            <div className="px-3 py-1 text-[10px] uppercase tracking-wide text-fg/35 flex items-center gap-1">
+              <Icon icon={SquareTerminal} size={11} className="text-sky-300/80" />
+              <span>{t("本機連線")}</span>
+              <span className="text-fg/25 tabular-nums">{shells.length}</span>
+            </div>
+            {shells.map((s) => (
+              <div
+                key={s.id}
+                data-local-shell={s.id}
+                onClick={(e) => { if (e.detail <= 1) onOpenLocalShell(s); }}
+                title={t("開啟 {label} 終端機", { label: s.label })}
+                className="flex items-center gap-1.5 px-3 py-1 cursor-pointer hover:bg-fg/5 text-fg/80"
+              >
+                <Icon icon={SquareTerminal} size={12} className="text-sky-300/70 shrink-0" />
+                <span className="truncate flex-1">{s.label}</span>
+              </div>
+            ))}
+          </div>
+        );
+      })()}
       {connections.length === 0 && (
         <div className="p-4 text-fg/30 text-xs leading-relaxed">
           {t("尚無連線。點上方「連線」新增一個，雙擊以建立連線（右鍵有更多選項）。")}
@@ -3962,7 +4013,7 @@ function Sidebar({ onEdit, onNewConnection, onEditSsh, onEditRd, onImportRdp, wi
 }
 
 // ---- 中央主工作區：分頁式（表分頁 + 查詢） ----
-function MainArea({ onNewConnection, onNewSshSession }: { onNewConnection: () => void; onNewSshSession: () => void }) {
+function MainArea({ onNewConnection, onNewSshSession, onNewLocalTerminal }: { onNewConnection: () => void; onNewSshSession: () => void; onNewLocalTerminal: () => void }) {
   const t = useT();
   const { connections, activeId, connectedIds, tabs, activeTabKey, setActiveTab, closeTab, closeAllTabsExcept,
     queryTabs, addQueryTab, closeQueryTab, closeOtherQueryTabs, closeAllQueryTabs,
@@ -4298,7 +4349,7 @@ function MainArea({ onNewConnection, onNewSshSession }: { onNewConnection: () =>
         </button>
         {/* 本機終端機不需要任何連線，永遠可開。 */}
         <button type="button" data-testid="new-local-tab"
-          onClick={() => openLocalTab({ title: t("本機終端機") })}
+          onClick={onNewLocalTerminal}
           title={t("新增本機終端機")}
           aria-label={t("新增本機終端機")}
           className="px-2 py-1.5 text-fg/40 hover:text-fg/80 hover:bg-fg/5 border-r border-fg/10 shrink-0">
@@ -4515,7 +4566,7 @@ function MainArea({ onNewConnection, onNewSshSession }: { onNewConnection: () =>
             const key = localTabMenu.key;
             const tab = localTabs.find((x) => x.key === key);
             const items: [string, () => void][] = [];
-            items.push([t("複製分頁"), () => openLocalTab({ title: tab?.title ?? t("本機終端機") })]);
+            items.push([t("複製分頁"), () => openLocalTab({ title: tab?.title ?? t("本機終端機"), shell: tab?.shell })]);
             items.push([t("重新命名…"), () => {
               void uiPrompt(t("分頁名稱"), { title: t("重新命名分頁"), defaultValue: tab?.title ?? "" }).then((v) => { if (v?.trim()) renameLocalTab(key, v.trim()); });
             }]);
@@ -4542,7 +4593,7 @@ function MainArea({ onNewConnection, onNewSshSession }: { onNewConnection: () =>
       {sshPicker && (
         <MenuPanel x={sshPicker.x} y={sshPicker.y} minW={200} onClose={() => setSshPicker(null)}>
           <button type="button"
-            onClick={() => { setSshPicker(null); openLocalTab({ title: t("本機終端機") }); }}
+            onClick={() => { setSshPicker(null); onNewLocalTerminal(); }}
             className="flex items-center gap-2 w-full text-left px-3 py-1.5 hover:bg-fg/10 text-fg/80">
             <Icon icon={SquareTerminal} size={12} className="text-sky-300/80 shrink-0" />
             <span className="truncate">{t("本機終端機")}</span>

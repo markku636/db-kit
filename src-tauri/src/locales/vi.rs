@@ -26,6 +26,8 @@ pub fn lookup(zh: &str) -> Option<&'static str> {
         "本機終端機已關閉" => "Terminal cục bộ đã được đóng",
         "本機終端機開得太多了，請先關掉幾個分頁" => "Có quá nhiều terminal cục bộ; vui lòng đóng bớt vài tab",
         "本機終端機不存在" => "Terminal cục bộ không tồn tại",
+        "找不到指定的本機 shell：{id}" => "Không tìm thấy shell cục bộ được chỉ định: {id}",
+        "沒有可用的本機 shell" => "Không có shell cục bộ khả dụng",
         "SSH 通道錯誤：{detail}" => "Lỗi đường hầm SSH: {detail}",
         "查詢逾時（{ms} ms）；伺服器端查詢可能仍在執行，可從行程清單手動終止" => {
             "Truy vấn quá hạn sau {ms} ms; truy vấn phía máy chủ có thể vẫn đang chạy, có thể kết thúc thủ công từ danh sách tiến trình"

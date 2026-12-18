@@ -5349,6 +5349,8 @@ const en: Catalog = {
   "目前資料庫": "Current database",
   "搜尋資料庫…": "Search databases…",
   "找不到符合的資料庫": "No matching databases",
+  "本機連線": "Local connections",
+  "開啟 {label} 終端機": "Open {label} terminal",
 };
 
 export default en;

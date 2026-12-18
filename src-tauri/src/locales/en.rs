@@ -24,6 +24,8 @@ pub fn lookup(zh: &str) -> Option<&'static str> {
         "本機終端機已關閉" => "The local terminal is closed",
         "本機終端機開得太多了，請先關掉幾個分頁" => "Too many local terminals are open; please close a few tabs first",
         "本機終端機不存在" => "The local terminal no longer exists",
+        "找不到指定的本機 shell：{id}" => "Local shell not found: {id}",
+        "沒有可用的本機 shell" => "No local shell is available",
         "SSH 通道錯誤：{detail}" => "SSH tunnel error: {detail}",
         "查詢逾時（{ms} ms）；伺服器端查詢可能仍在執行，可從行程清單手動終止" => {
             "Query timed out after {ms} ms; the server-side query may still be running and can be terminated manually from the process list"

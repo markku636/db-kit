@@ -685,6 +685,7 @@ pub fn run() {
             commands::ssh::ssh_disconnect,
             commands::ssh::ssh_hostkey_answer,
             commands::ssh::ssh_auth_answer,
+            commands::local_terminal::local_term_shells,
             commands::local_terminal::local_term_open,
             commands::local_terminal::local_term_write,
             commands::local_terminal::local_term_send_line,
