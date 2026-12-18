@@ -105,7 +105,7 @@ import { WinEnvSettings } from "./WinEnvSettings";
 import { useAutoLock } from "./autoLock";
 import Icon from "./ui/Icon";
 import {
-  Button, EmptyState, MenuPanel, Modal, Field, IconButton, ModalViewControls, useModalView,
+  Button, EmptyState, MenuPanel, Modal, Field, IconButton, ModalViewControls, SearchableSelect, useModalView,
   setCodeFontSize, CODE_FONT_DEFAULT, CODE_FONT_MIN, CODE_FONT_MAX,
 } from "./ui/index";
 import { useUiFont, UI_FONT_STEPS } from "./uiFont";
@@ -4331,7 +4331,7 @@ function MainArea({ onNewConnection, onNewSshSession }: { onNewConnection: () =>
           資料格 key 隨分頁：page/sorts/filters/edits 是本地 state，不重掛會沿用上一張表的狀態。 */}
       {activeTab ? (
         <TableView key={activeTab.key} tab={activeTab} />
-      ) : activeSsh || activeRd || activeCmp ? null : activeQueryId ? (
+      ) : activeLocal || activeSsh || activeRd || activeCmp ? null : activeQueryId ? (
         <QueryPane key={activeQueryId} tabId={activeQueryId} />
       ) : (
         <div className="flex-1 flex items-center justify-center min-w-0">
@@ -6302,22 +6302,21 @@ function QueryPane({ tabId = "__query__" }: { tabId?: string }) {
               <span className="text-[10px] px-1 rounded bg-amber-400/20 text-amber-300/90 shrink-0" title={t("此連線為唯讀模式：擋寫入 / DDL")}>{t("唯讀")}</span>
             )}
             {supportsDbSelect && (
-              <div className="min-w-[8rem] max-w-[13rem] shrink-0">
-                <Select
-                  selectSize="sm"
-                  value={queryDb}
-                  onChange={(e) => changeQueryDb(e.target.value)}
-                  title={t("目前資料庫：{db}（查詢會以 USE / search_path 限定到所選資料庫）", { db: queryDb || (kind === "postgres" ? t("（預設 schema）") : t("（預設資料庫）")) })}
-                  className="text-xs"
-                >
-                  <option value="">{kind === "postgres" ? t("（預設 schema）") : t("（預設資料庫）")}</option>
-                  {/* 確保目前選取值即使尚未載入清單 / 已不在清單也仍顯示 */}
-                  {queryDb && !dbList.includes(queryDb) && <option value={queryDb}>{queryDb}</option>}
-                  {dbList.map((d) => (
-                    <option key={d} value={d}>{d}</option>
-                  ))}
-                </Select>
-              </div>
+              <SearchableSelect
+                className="min-w-[8rem] max-w-[13rem] shrink-0"
+                value={queryDb}
+                options={[
+                  { value: "", label: kind === "postgres" ? t("（預設 schema）") : t("（預設資料庫）") },
+                  // 確保目前選取值即使尚未載入清單 / 已不在清單也仍顯示
+                  ...(queryDb && !dbList.includes(queryDb) ? [{ value: queryDb, label: queryDb }] : []),
+                  ...dbList.map((d) => ({ value: d, label: d })),
+                ]}
+                onChange={changeQueryDb}
+                ariaLabel={t("目前資料庫")}
+                title={t("目前資料庫：{db}（查詢會以 USE / search_path 限定到所選資料庫）", { db: queryDb || (kind === "postgres" ? t("（預設 schema）") : t("（預設資料庫）")) })}
+                searchPlaceholder={t("搜尋資料庫…")}
+                emptyText={t("找不到符合的資料庫")}
+              />
             )}
             {supportsDbSelect && dbList.length > 1 && (
               // 跨庫：勾選的庫會先把結構載進來，`other_db.` 開檔即補。沒勾也能用——

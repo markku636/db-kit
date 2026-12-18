@@ -1907,6 +1907,10 @@ const vi: Catalog = {
   "這一塊套到左邊": "Áp dụng khối này sang trái",
   "儲存失敗：{msg}": "Lưu thất bại: {msg}",
   "已儲存": "Đã lưu",
+  // Dropdown có tìm kiếm "Cơ sở dữ liệu hiện tại" trong tab truy vấn
+  "目前資料庫": "Cơ sở dữ liệu hiện tại",
+  "搜尋資料庫…": "Tìm cơ sở dữ liệu…",
+  "找不到符合的資料庫": "Không tìm thấy cơ sở dữ liệu phù hợp",
 };
 
 export default vi;

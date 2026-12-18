@@ -5345,6 +5345,10 @@ const en: Catalog = {
   "正在下載更新，確定要取消嗎？": "The update is downloading. Cancel it?",
   "取消更新": "Cancel update",
   "取消下載": "Cancel download",
+  // 查詢分頁「目前資料庫」可搜尋下拉
+  "目前資料庫": "Current database",
+  "搜尋資料庫…": "Search databases…",
+  "找不到符合的資料庫": "No matching databases",
 };
 
 export default en;

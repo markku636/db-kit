@@ -8,6 +8,7 @@
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::RecvTimeoutError;
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -129,6 +130,7 @@ pub struct LocalTerm {
     writer: Mutex<Option<Box<dyn Write + Send>>>,
     child: Mutex<Box<dyn Child + Send + Sync>>,
     reader: Mutex<Option<JoinHandle<()>>>,
+    flusher: Mutex<Option<JoinHandle<()>>>,
     watcher: Mutex<Option<JoinHandle<()>>>,
     /// 手動 close 時不要再把「shell 結束」當事件送一次給已卸載的前端。
     closing: Arc<AtomicBool>,
@@ -149,16 +151,11 @@ impl LocalTerm {
         {
             cmd.env("CLICOLOR_FORCE", "1");
             cmd.env("POWERSHELL_TELEMETRY_OPTOUT", "1");
+            // 只帶 -NoLogo、不另外跑 -Command：先前的 UTF-8 設定腳本在 ConPTY 下會讓互動
+            // shell 卡在啟動階段（畫面空白、不接受輸入）。環境變數改由 CommandBuilder 直接帶入；
+            // ConPTY 的輸出本身就是 UTF-8，不必再改 Console 編碼。
             if is_powershell(&shell) {
                 cmd.arg("-NoLogo");
-                cmd.arg("-NoExit");
-                cmd.arg("-Command");
-                cmd.arg(
-                    "[Console]::InputEncoding=[System.Text.Encoding]::UTF8; \
-                     [Console]::OutputEncoding=[System.Text.Encoding]::UTF8; \
-                     $OutputEncoding=[System.Text.Encoding]::UTF8; \
-                     $env:TERM='xterm-256color'",
-                );
             }
         }
         if let Some(home) = dirs::home_dir() {
@@ -168,6 +165,9 @@ impl LocalTerm {
             .slave
             .spawn_command(cmd)
             .map_err(|e| AppError::LocalTerminal(tf!("啟動本機 shell 失敗：{e}", e = e)))?;
+        // 釋放 slave 端握有的句柄（官方範例同樣在 spawn 後立刻 drop）；留著會讓父行程
+        // 替 child 撐著 PTY，Unix 上等不到 EOF、Windows 上也多佔一份 ConPTY 控制代碼。
+        drop(pair.slave);
         let mut reader = pair
             .master
             .try_clone_reader()
@@ -182,32 +182,62 @@ impl LocalTerm {
             writer: Mutex::new(Some(writer)),
             child: Mutex::new(child),
             reader: Mutex::new(None),
+            flusher: Mutex::new(None),
             watcher: Mutex::new(None),
             closing: Arc::new(AtomicBool::new(false)),
         });
 
-        let read_sink = sink.clone();
+        // 讀端與輸出合併分兩條執行緒：先前把「累積 / 8ms 合併」寫在阻塞的 read 迴圈裡，
+        // read 一停就會一直卡在 pending，小量輸出（例如 PowerShell 提示符）永遠送不出去。
+        // 改由 mpsc 把讀到的 bytes 交給合併執行緒，閒置滿 COALESCE_DELAY 就 flush。
+        let (chunk_tx, chunk_rx) = std::sync::mpsc::channel::<Vec<u8>>();
         *term.reader.lock() = Some(thread::spawn(move || {
             let mut buf = [0u8; 16 * 1024];
-            let mut pending: Vec<u8> = Vec::new();
-            let mut first = Instant::now();
             loop {
                 match reader.read(&mut buf) {
                     Ok(0) => break,
                     Ok(n) => {
-                        if pending.is_empty() {
-                            first = Instant::now();
-                        }
-                        pending.extend_from_slice(&buf[..n]);
-                        if pending.len() >= COALESCE_BYTES || first.elapsed() >= COALESCE_DELAY {
-                            read_sink(TermEvent::Data(std::mem::take(&mut pending)));
+                        if chunk_tx.send(buf[..n].to_vec()).is_err() {
+                            break;
                         }
                     }
                     Err(_) => break,
                 }
             }
-            if !pending.is_empty() {
-                read_sink(TermEvent::Data(pending));
+        }));
+        let read_sink = sink.clone();
+        *term.flusher.lock() = Some(thread::spawn(move || {
+            let mut pending: Vec<u8> = Vec::new();
+            let mut deadline: Option<Instant> = None;
+            loop {
+                let res = match deadline {
+                    None => chunk_rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+                    Some(d) => chunk_rx.recv_timeout(d.saturating_duration_since(Instant::now())),
+                };
+                match res {
+                    Ok(chunk) => {
+                        if deadline.is_none() {
+                            deadline = Some(Instant::now() + COALESCE_DELAY);
+                        }
+                        pending.extend_from_slice(&chunk);
+                        if pending.len() >= COALESCE_BYTES {
+                            read_sink(TermEvent::Data(std::mem::take(&mut pending)));
+                            deadline = None;
+                        }
+                    }
+                    Err(RecvTimeoutError::Timeout) => {
+                        if !pending.is_empty() {
+                            read_sink(TermEvent::Data(std::mem::take(&mut pending)));
+                        }
+                        deadline = None;
+                    }
+                    Err(RecvTimeoutError::Disconnected) => {
+                        if !pending.is_empty() {
+                            read_sink(TermEvent::Data(pending));
+                        }
+                        break;
+                    }
+                }
             }
         }));
 
@@ -277,6 +307,9 @@ impl LocalTerm {
         if let Some(r) = self.reader.lock().take() {
             // 不等 join：讀端阻塞在 pipe 上，kill 之後會自己 EOF；join 只會拖慢關分頁。
             drop(r);
+        }
+        if let Some(f) = self.flusher.lock().take() {
+            drop(f);
         }
         if let Some(w) = self.watcher.lock().take() {
             drop(w);

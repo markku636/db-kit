@@ -20,6 +20,8 @@ export { default as Field, FormGrid } from "./Field";
 export type { FieldProps } from "./Field";
 export { default as Select } from "./Select";
 export type { SelectProps } from "./Select";
+export { default as SearchableSelect } from "./SearchableSelect";
+export type { SearchableSelectOption, SearchableSelectProps } from "./SearchableSelect";
 export { default as Badge } from "./Badge";
 export type { BadgeProps, BadgeTone } from "./Badge";
 export { default as Spinner } from "./Spinner";

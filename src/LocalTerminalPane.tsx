@@ -129,7 +129,7 @@ export default function LocalTerminalPane({ tab, active }: { tab: LocalTab; acti
   const dot = status === "open" ? "bg-success" : status === "connecting" ? "bg-warning animate-pulse" : "bg-danger";
 
   return (
-    <div className="flex-1 flex flex-col min-h-0">
+    <div className={active ? "flex-1 flex flex-col min-w-0 min-h-0" : "hidden"}>
       <div className="flex items-center gap-2 px-2 py-1 border-b border-fg/10 bg-bar text-xs">
         <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dot}`} aria-hidden />
         <span className="text-fg/70 truncate">{tab.title}</span>
