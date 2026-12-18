@@ -1458,10 +1458,21 @@ function MenuItems({ nodes, onClose }: { nodes: MenuNode[]; onClose: () => void 
 // ---- 左側連線/物件樹 ----
 /** 側欄某個資料庫種類區塊的摺疊鍵（每個種類各一個）。 */
 const kindSectionKey = (k: DbKind) => `db-kit:connKindCollapsed:${k}`;
+const LOCAL_SHELLS_COLLAPSED_KEY = "db-kit:localShellsCollapsed";
 
 function Sidebar({ onEdit, onNewConnection, onEditSsh, onEditRd, onImportRdp, width, onAdvSearch, onLockNow, localShells, onOpenLocalShell }: { onEdit: (c: ConnectionConfig) => void; onNewConnection: (kind?: DbKind, groupId?: string | null) => void; onEditSsh: (s: SshSession | null, folderId?: string | null) => void; onEditRd: (s: RdSession | null, folderId?: string | null) => void; onImportRdp: () => void; width: number; onAdvSearch: (connId: string, kind: DbKind) => void; onLockNow: (() => void) | null; localShells: LocalShellList | null; onOpenLocalShell: (shell: LocalShellInfo) => void }) {
   const t = useT();
   const { connections, connGroups, connectedIds, activeId, setActive, selectedNode, selectNode, readonlyConns, tempUnlocks } = useStore();
+  // 本機連線區塊的摺疊狀態（與 SSH 主機的 SECTION_KEY 一樣記在 localStorage）。
+  const [localShellsCollapsed, setLocalShellsCollapsed] = useState(() => {
+    try { return localStorage.getItem(LOCAL_SHELLS_COLLAPSED_KEY) === "1"; } catch { return false; }
+  });
+  const toggleLocalShellsCollapsed = () =>
+    setLocalShellsCollapsed((v) => {
+      const next = !v;
+      try { localStorage.setItem(LOCAL_SHELLS_COLLAPSED_KEY, next ? "1" : "0"); } catch { /* 忽略 */ }
+      return next;
+    });
   // ---- 連線群組（側欄「種類 > 群組」排版）----
   // 分組 UI（區塊標題、群組列、拖曳、改名、刪除、摺疊）在 sidebar/GroupedSection，與 SSH / 遠端桌面共用；
   // 這裡只負責把某個種類的排版變更合併回全域陣列並落地（群組與歸屬順序持久化在 connections.json）。
@@ -3269,35 +3280,6 @@ function Sidebar({ onEdit, onNewConnection, onEditSsh, onEditRd, onImportRdp, wi
           </div>
         );
       })()}
-      {/* 本機連線：自動偵測到的 shell（PowerShell 7+ / Windows PowerShell / Command Prompt / Git Bash…）。
-          不依賴任何資料庫或 SSH 設定；單擊即開分頁，直接連到該 shell。 */}
-      {localShells && localShells.shells.length > 0 && (() => {
-        const lq = q.trim().toLowerCase();
-        const shells = localShells.shells.filter((s) =>
-          !lq || s.label.toLowerCase().includes(lq) || s.id.toLowerCase().includes(lq));
-        if (lq && shells.length === 0) return null;
-        return (
-          <div data-local-shells="" className="border-b border-fg/10 py-1">
-            <div className="px-3 py-1 text-[10px] uppercase tracking-wide text-fg/35 flex items-center gap-1">
-              <Icon icon={SquareTerminal} size={11} className="text-sky-300/80" />
-              <span>{t("本機連線")}</span>
-              <span className="text-fg/25 tabular-nums">{shells.length}</span>
-            </div>
-            {shells.map((s) => (
-              <div
-                key={s.id}
-                data-local-shell={s.id}
-                onClick={(e) => { if (e.detail <= 1) onOpenLocalShell(s); }}
-                title={t("開啟 {label} 終端機", { label: s.label })}
-                className="flex items-center gap-1.5 px-3 py-1 cursor-pointer hover:bg-fg/5 text-fg/80"
-              >
-                <Icon icon={SquareTerminal} size={12} className="text-sky-300/70 shrink-0" />
-                <span className="truncate flex-1">{s.label}</span>
-              </div>
-            ))}
-          </div>
-        );
-      })()}
       {connections.length === 0 && (
         <div className="p-4 text-fg/30 text-xs leading-relaxed">
           {t("尚無連線。點上方「連線」新增一個，雙擊以建立連線（右鍵有更多選項）。")}
@@ -3347,6 +3329,42 @@ function Sidebar({ onEdit, onNewConnection, onEditSsh, onEditRd, onImportRdp, wi
           />
         );
       })}
+      {/* 本機連線：自動偵測到的 shell（PowerShell 7+ / Windows PowerShell / Command Prompt / Git Bash…）。
+          不依賴任何資料庫或 SSH 設定；單擊即開分頁，直接連到該 shell。
+          摺疊 / 展開與區塊標題樣式對齊 SSH 主機（GroupedSection）；位置固定在 SSH 主機上方。 */}
+      {localShells && localShells.shells.length > 0 && (() => {
+        const lq = q.trim().toLowerCase();
+        const allShells = localShells.shells;
+        const shells = allShells.filter((s) =>
+          !lq || s.label.toLowerCase().includes(lq) || s.id.toLowerCase().includes(lq));
+        if (lq && shells.length === 0) return null;
+        const showBody = !localShellsCollapsed || !!lq;
+        return (
+          <div data-local-shells="" className="border-t border-fg/10 py-1">
+            <div
+              className="group px-2 py-1 text-[10px] uppercase tracking-wide text-fg/35 flex items-center gap-1 cursor-pointer select-none"
+              onClick={toggleLocalShellsCollapsed}
+              title={localShellsCollapsed ? t("展開") : t("收合")}
+            >
+              <Icon icon={showBody ? ChevronDown : ChevronRight} size={11} className="text-fg/40 shrink-0" />
+              <Icon icon={SquareTerminal} size={11} className="text-sky-300/80 shrink-0" />
+              <span className="truncate">{t("本機連線")} ({allShells.length})</span>
+            </div>
+            {showBody && shells.map((s) => (
+              <div
+                key={s.id}
+                data-local-shell={s.id}
+                onClick={(e) => { if (e.detail <= 1) onOpenLocalShell(s); }}
+                title={t("開啟 {label} 終端機", { label: s.label })}
+                className="flex items-center gap-1.5 pl-3 pr-2 py-1 cursor-pointer select-none hover:bg-fg/5 text-fg/80"
+              >
+                <Icon icon={SquareTerminal} size={12} className="text-sky-300/70 shrink-0" />
+                <span className="truncate flex-1">{s.label}</span>
+              </div>
+            ))}
+          </div>
+        );
+      })()}
       {/* SSH 主機：獨立於資料庫連線的區塊（不進 DbKind / selectedNode）；雙擊開終端機分頁。 */}
       <SshHostTree
         q={q}
