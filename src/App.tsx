@@ -2918,16 +2918,21 @@ function Sidebar({ onEdit, onNewConnection, onEditSsh, onEditRd, onImportRdp, wi
 
   const menuConn = menu ? connections.find((x) => x.id === menu.id) ?? null : null;
 
-  // 搜尋過濾：連線依名稱、物件依名稱；搜尋物件名也會讓其所屬連線浮現。
+  // 搜尋過濾：連線、資料庫、物件都依名稱；搜尋資料庫 / 物件名也會讓其所屬連線浮現。
   const q = filter.trim().toLowerCase();
   const objNames = (o: DbObjects) =>
     [...o.tables, ...o.views].map((x) => x.name).concat([...o.procedures, ...o.functions].map((r) => r.name));
-  const connTableMatches = (connId: string) =>
-    Object.entries(expandedDbs).some(
-      ([k, o]) => k.startsWith(`${connId}:`) && objNames(o).some((n) => n.toLowerCase().includes(q))
-    );
+  const dbNodeLabel = (c: ConnectionConfig, db: string) =>
+    redisDbLabel(redisDbNames, c.id, db) ?? containerDbNode(c.kind, db)?.label ?? db;
+  const dbNameMatches = (c: ConnectionConfig, db: string) =>
+    !q || db.toLowerCase().includes(q) || dbNodeLabel(c, db).toLowerCase().includes(q);
+  const dbVisible = (c: ConnectionConfig, db: string) => {
+    if (!q || c.name.toLowerCase().includes(q) || dbNameMatches(c, db)) return true;
+    const o = expandedDbs[`${c.id}:${db}`];
+    return !!o && objNames(o).some((n) => n.toLowerCase().includes(q));
+  };
   const connVisible = (c: ConnectionConfig) =>
-    !q || c.name.toLowerCase().includes(q) || connTableMatches(c.id);
+    !q || c.name.toLowerCase().includes(q) || (databases[c.id] ?? []).some((db) => dbVisible(c, db));
   const tableVisible = (connName: string, tName: string) =>
     !q || connName.toLowerCase().includes(q) || tName.toLowerCase().includes(q);
   const visibleConns = connections.filter(connVisible);
@@ -3015,7 +3020,7 @@ function Sidebar({ onEdit, onNewConnection, onEditSsh, onEditRd, onImportRdp, wi
           <div className="pl-7 pr-3 py-1 text-fg/25 text-xs">{t("（無資料庫）")}</div>
         )}
         {connected && !treeCollapsed &&
-          (databases[c.id] ?? []).map((db) => {
+          (databases[c.id] ?? []).filter((db) => dbVisible(c, db)).map((db) => {
             const dbKey = `${c.id}:${db}`;
             const objs = expandedDbs[dbKey];
             const loading = loadingDbs.has(dbKey);
@@ -3023,6 +3028,9 @@ function Sidebar({ onEdit, onNewConnection, onEditSsh, onEditRd, onImportRdp, wi
             // external（gateway）走 SQL 分支：用資料夾 + 每庫篩選框（適合大量表），右鍵亦可新增查詢。
             const isSqlKind = isMysqlFamily(c.kind) || c.kind === "postgres" || c.kind === "sqlite" || c.kind === "external" || c.kind === "mssql" || c.kind === "oracle";
             const canRoutines = supportsRoutines(c.kind);
+            // 全域搜尋命中資料庫名時，該庫底下所有物件視為符合（與連線名命中時的行為一致）。
+            const dbNameHit = !!q && dbNameMatches(c, db);
+            const objNameVisible = (name: string) => tableVisible(c.name, name) || dbNameHit;
 
             // 樹中的單一資料表 / 視圖節點（沿用選取 / 雙擊開啟 / 右鍵產生 SQL）。indent 控制縮排深度。
             const objNode = (obj: TableInfo, indent: string, label?: string) => (
@@ -3120,6 +3128,7 @@ function Sidebar({ onEdit, onNewConnection, onEditSsh, onEditRd, onImportRdp, wi
             return (
               <div key={db}>
                 <div
+                  data-db-node={db}
                   onClick={() => {
                     toggleDb(c.id, db);
                     setActive(c.id);
@@ -3142,17 +3151,17 @@ function Sidebar({ onEdit, onNewConnection, onEditSsh, onEditRd, onImportRdp, wi
                       : <Icon icon={ChevronRight} size={13} className={`text-fg/35 transition-transform ${objs ? "rotate-90" : ""}`} />}
                   </span>
                   <span className="shrink-0 flex" style={{ color: meta.color }}><Icon icon={containerDbNode(c.kind, db)?.icon ?? Database} size={14} /></span>
-                  <span className="truncate">{redisDbLabel(redisDbNames, c.id, db) ?? containerDbNode(c.kind, db)?.label ?? db}</span>
+                  <span className="truncate">{dbNodeLabel(c, db)}</span>
                 </div>
 
                 {objs && isSqlKind && (() => {
                   // 每庫獨立篩選（與全域搜尋 AND）；套用後再算數量，使資料夾徽章與顯示列數一致。
                   const dq = (dbFilter[dbKey] ?? "").trim().toLowerCase();
                   const dbMatch = (name: string) => !dq || name.toLowerCase().includes(dq);
-                  const vTables = objs.tables.filter((o) => tableVisible(c.name, o.name) && dbMatch(o.name));
-                  const vViews = objs.views.filter((o) => tableVisible(c.name, o.name) && dbMatch(o.name));
-                  const vProcs = objs.procedures.filter((r) => tableVisible(c.name, r.name) && dbMatch(r.name));
-                  const vFns = objs.functions.filter((r) => tableVisible(c.name, r.name) && dbMatch(r.name));
+                  const vTables = objs.tables.filter((o) => objNameVisible(o.name) && dbMatch(o.name));
+                  const vViews = objs.views.filter((o) => objNameVisible(o.name) && dbMatch(o.name));
+                  const vProcs = objs.procedures.filter((r) => objNameVisible(r.name) && dbMatch(r.name));
+                  const vFns = objs.functions.filter((r) => objNameVisible(r.name) && dbMatch(r.name));
                   return (
                     <>
                       <div className="pl-11 pr-3 py-1">
@@ -3183,7 +3192,7 @@ function Sidebar({ onEdit, onNewConnection, onEditSsh, onEditRd, onImportRdp, wi
 
                 {objs && c.kind === "kubernetes" && (() => {
                   // Kubernetes：依種類分資料夾（table 名稱是 `種類/名稱`）；資料夾預設收合，Pod 多時也不會一展開就淹沒側欄。
-                  const visible = objs.tables.filter((o) => tableVisible(c.name, o.name));
+                  const visible = objs.tables.filter((o) => objNameVisible(o.name));
                   const kinds = db === K8S_CLUSTER_DB ? K8S_CLUSTER_TREE_KINDS : K8S_TREE_KINDS;
                   const groups = new Map<string, TableInfo[]>();
                   for (const o of visible) {
@@ -3205,7 +3214,7 @@ function Sidebar({ onEdit, onNewConnection, onEditSsh, onEditRd, onImportRdp, wi
 
                 {objs && !isSqlKind && c.kind !== "kubernetes" && (
                   <>
-                    {objs.tables.filter((o) => tableVisible(c.name, o.name)).map((o) => objNode(o, "pl-12"))}
+                    {objs.tables.filter((o) => objNameVisible(o.name)).map((o) => objNode(o, "pl-12"))}
                     {objs.tables.length === 0 && (
                       <div className="pl-12 pr-3 py-1 text-fg/25 text-xs">{isContainerKind(c.kind) ? t("（空）") : t("無表")}</div>
                     )}
@@ -3236,8 +3245,8 @@ function Sidebar({ onEdit, onNewConnection, onEditSsh, onEditRd, onImportRdp, wi
               onKeyDown={(e) => {
                 if (e.key === "Escape") { if (filter) setFilter(""); else filterRef.current?.blur(); }
               }}
-              placeholder={t("搜尋連線 / 表…")}
-              title={t("搜尋連線或表名稱（Ctrl+F 或 /）")}
+              placeholder={t("搜尋連線 / 表 / 資料庫…")}
+              title={t("搜尋連線、表或資料庫名稱（Ctrl+F 或 /）")}
               className="w-full bg-inset border border-fg/10 rounded pl-7 pr-6 py-1 text-xs outline-none focus:border-accent"
             />
             {filter && (
@@ -3252,8 +3261,11 @@ function Sidebar({ onEdit, onNewConnection, onEditSsh, onEditRd, onImportRdp, wi
       {/* 捲動視窗：普通 block（非 flex），高度由 flex-1 + min-h-0 給定，
           overscroll-contain 讓滾到底時不把捲動傳給主區；pb-2 讓最後一筆不貼齊邊緣。 */}
       <div data-sidebar-scroll="" className="flex-1 min-h-0 overflow-y-auto overscroll-contain pb-2">
-      {q.length >= 2 && searchTarget && (searchBusy || searchHits !== null) && (() => {
-        // 跨資料庫表名搜尋結果（含尚未展開的庫），依資料庫分組。點擊 → 開表 + 樹中展開定位。
+      {(() => {
+        if (q.length < 2 || !searchTarget) return null;
+        // 跨資料庫表名搜尋結果（含尚未展開的庫），依資料庫分組；另外把已載入的資料庫名稱命中列在最上面。
+        const dbHits = (databases[searchTarget.id] ?? []).filter((db) => dbNameMatches(searchTarget, db));
+        if (!searchBusy && searchHits === null && dbHits.length === 0) return null;
         const hits = searchHits ?? [];
         const groups: [string, SearchHit[]][] = [];
         const idx = new Map<string, SearchHit[]>();
@@ -3263,15 +3275,38 @@ function Sidebar({ onEdit, onNewConnection, onEditSsh, onEditRd, onImportRdp, wi
           arr.push(h);
         }
         const capped = hits.length >= 200;
+        const total = hits.length + dbHits.length;
         return (
           <div className="border-b border-fg/10 py-1">
             <div className="px-3 py-1 text-[10px] uppercase tracking-wide text-fg/35 flex items-center gap-1">
               <Icon icon={Search} size={11} className="text-sky-300/80" />
-              <span>{t("跨庫表名")}{hits.length > 0 ? `（${hits.length}${capped ? "+" : ""}）` : ""}</span>
+              <span>{t("跨庫搜尋")}{total > 0 ? `（${total}${capped ? "+" : ""}）` : ""}</span>
               {searchBusy && <Icon icon={Loader2} size={11} className="animate-spin ml-auto text-fg/40" />}
             </div>
-            {!searchBusy && hits.length === 0 && (
-              <div className="px-3 py-1 text-[11px] text-fg/30">{t("查無符合的表")}</div>
+            {!searchBusy && total === 0 && (
+              <div className="px-3 py-1 text-[11px] text-fg/30">{t("查無符合的表或資料庫")}</div>
+            )}
+            {dbHits.length > 0 && (
+              <div>
+                <div className="px-3 py-0.5 text-[10px] text-fg/40 flex items-center gap-1">
+                  <Icon icon={Database} size={10} className="shrink-0" />
+                  <span className="truncate flex-1">{t("資料庫")}</span>
+                  <span className="text-fg/25 tabular-nums">{dbHits.length}</span>
+                </div>
+                {dbHits.map((db) => (
+                  <div key={`db:${db}`} data-search-db={db}
+                    className="flex items-center gap-1.5 pl-6 pr-3 py-1 cursor-pointer hover:bg-fg/5"
+                    onClick={() => {
+                      setActive(searchTarget.id);
+                      selectNode({ type: "database", connId: searchTarget.id, db, kind: searchTarget.kind });
+                      void ensureDbExpanded(searchTarget.id, db);
+                    }}
+                    title={t("資料庫「{name}」（點擊展開並在樹中定位）", { name: dbNodeLabel(searchTarget, db) })}>
+                    <Icon icon={Database} size={12} className="shrink-0 text-sky-300/70" />
+                    <span className="truncate">{dbNodeLabel(searchTarget, db)}</span>
+                  </div>
+                ))}
+              </div>
             )}
             {groups.map(([db, ghits]) => (
               <div key={db}>

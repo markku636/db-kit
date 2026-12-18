@@ -3965,10 +3965,10 @@ const CASES = {
     await ssh.locator('[data-group-row="sf-prod"]').click();
     await sleep(150);
     check("點群組列 → 摺疊", (await web.count()) === 0);
-    await page.getByPlaceholder("搜尋連線 / 表…").fill("web-01");
+    await page.getByPlaceholder("搜尋連線 / 表 / 資料庫…").fill("web-01");
     await sleep(250);
     check("搜尋時摺起來的群組照樣展開", (await web.count()) === 1);
-    await page.getByPlaceholder("搜尋連線 / 表…").fill("");
+    await page.getByPlaceholder("搜尋連線 / 表 / 資料庫…").fill("");
   },
 
   async "sidebar-scroll-reaches-last"(page, caseFx) {
@@ -4012,7 +4012,26 @@ const CASES = {
     check(`最後一筆（${lastName}）可點擊`, await last.isVisible());
 
     // 搜尋列改成固定列後，捲到底仍要看得見（不能因為拿掉 sticky 就跟著捲走）。
-    check("捲到底時搜尋列仍可見", await page.locator('input[placeholder="搜尋連線 / 表…"]').first().isVisible());
+    check("捲到底時搜尋列仍可見", await page.locator('input[placeholder="搜尋連線 / 表 / 資料庫…"]').first().isVisible());
+  },
+
+  // 側欄搜尋除了表名也支援資料庫名：樹會過濾資料庫節點，跨庫結果也列出命中的資料庫。
+  async "sidebar-db-name-search"(page) {
+    await page.getByText("prod-mysql", { exact: true }).first().dblclick();
+    await sleep(800);
+    const search = page.getByPlaceholder("搜尋連線 / 表 / 資料庫…");
+    await search.fill("shop_archive");
+    await sleep(800);
+    const dbs = await page.locator("[data-db-node]").evaluateAll((els) => els.map((e) => e.getAttribute("data-db-node")));
+    check("側欄搜尋依庫名只留下符合的資料庫", dbs.includes("shop_archive") && !dbs.includes("mysql") && !dbs.includes("sys"), JSON.stringify(dbs));
+    check("跨庫搜尋結果含資料庫命中", (await page.locator('[data-search-db="shop_archive"]').count()) === 1);
+    await page.locator('[data-search-db="shop_archive"]').click();
+    await page.getByPlaceholder("篩選 shop_archive 表名…").waitFor({ timeout: 5000 }).catch(() => {});
+    check("點資料庫命中後展開該庫", (await page.getByPlaceholder("篩選 shop_archive 表名…").count()) === 1);
+    await search.fill("");
+    await sleep(250);
+    const allDbs = await page.locator("[data-db-node]").evaluateAll((els) => els.map((e) => e.getAttribute("data-db-node")));
+    check("清除搜尋後還原全部資料庫", ["shop", "shop_archive", "mysql", "sys"].every((d) => allDbs.includes(d)), JSON.stringify(allDbs));
   },
 
   // 工具列星星：一鍵收藏目前查詢（自動命名、不跳對話框），再點一次取消收藏。

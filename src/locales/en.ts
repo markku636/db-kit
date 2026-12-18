@@ -5351,6 +5351,12 @@ const en: Catalog = {
   "找不到符合的資料庫": "No matching databases",
   "本機連線": "Local connections",
   "開啟 {label} 終端機": "Open {label} terminal",
+  // 側欄搜尋支援資料庫名稱
+  "搜尋連線 / 表 / 資料庫…": "Search connections / tables / databases…",
+  "搜尋連線、表或資料庫名稱（Ctrl+F 或 /）": "Search connection, table or database names (Ctrl+F or /)",
+  "跨庫搜尋": "Cross-database search",
+  "查無符合的表或資料庫": "No matching tables or databases",
+  "資料庫「{name}」（點擊展開並在樹中定位）": "Database “{name}” (click to expand and locate in tree)",
 };
 
 export default en;
