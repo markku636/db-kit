@@ -23,9 +23,15 @@ fn resolve_csv_columns(
         let Some(n) = name.as_deref() else { return Ok(None) };
         let idx = header.iter().position(|h| h == n)
             .or_else(|| n.parse::<usize>().ok())
-            .ok_or_else(|| AppError::Query(format!("{label} 欄位「{n}」找不到")))?;
+            .ok_or_else(|| AppError::Query(tf!("{label} 欄位「{n}」找不到", label = label, n = n)))?;
         if idx >= width {
-            return Err(AppError::Query(format!("{label} 欄位「{n}」索引 {idx} 超出範圍（共 {width} 欄）")));
+            return Err(AppError::Query(tf!(
+                "{label} 欄位「{n}」索引 {idx} 超出範圍（共 {width} 欄）",
+                label = label,
+                n = n,
+                idx = idx,
+                width = width
+            )));
         }
         Ok(Some(idx))
     };

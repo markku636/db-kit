@@ -98,6 +98,7 @@ const GLOSSARY = {
   // 容器與映像（Docker / Registry / Harbor）
   映像: "镜像", // container image；大陸慣用「镜像」，OpenCC 原樣保留
   弱點: "漏洞", // vulnerability（CVE）；OpenCC → 弱点
+  "JSON 檔": "JSON 文件",
 };
 
 /** 整句覆寫：同一個詞在不同句子裡語意不同，只能逐句指定。 */

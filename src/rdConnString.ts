@@ -13,6 +13,7 @@
 // .rdp 檔在 rdpFile.ts；兩邊共用 applyRdpKeyValue，同一個鍵永遠對到同一個欄位。
 
 import type { RdOptions, RdProtocol, RdSession, VncSecurity } from "./rdTypes";
+import { t } from "./i18n";
 
 export interface ParsedRd {
   protocol: RdProtocol;
@@ -120,10 +121,8 @@ function parseQuery(q: string): Map<string, string> {
 }
 
 function gatewayWarning(src: string): string {
-  return `不支援 RD 閘道（${src}），已略過`;
+  return t("不支援 RD 閘道（{src}），已略過", { src });
 }
-
-const RDP_PASSWORD_WARNING = "未匯入 .rdp 內的加密密碼（只有原電腦能解開）";
 
 /** 明確寫了 `gatewayusagemethod:i:0`（不用閘道）的結果：之後的 gatewayhostname 不必提醒。 */
 const gatewayOff = new WeakSet<ParsedRd>();
@@ -196,7 +195,7 @@ export function applyRdpKeyValue(p: ParsedRd, key: string, value: string): void 
       }
       return;
     case "password 51":
-      if (v) warn(p, RDP_PASSWORD_WARNING);
+      if (v) warn(p, t("未匯入 .rdp 內的加密密碼（只有原電腦能解開）"));
       return;
     default:
       return;

@@ -5970,8 +5970,8 @@ function QueryPane({ tabId = "__query__" }: { tabId?: string }) {
 
   // 片段：傳給編輯器的精簡形（穩定 identity，避免每次 render 重建編輯器 extensions）。
   const editorSnippets = useMemo(
-    () => snippets.map((s) => ({ name: s.name, body: snippetBodyForKind(kind ?? "mysql", s.body), desc: s.desc })),
-    [snippets, kind],
+    () => snippets.map((s) => ({ name: s.name, body: snippetBodyForKind(kind ?? "mysql", s.body), desc: s.desc ? t(s.desc) : s.desc })),
+    [snippets, kind, t],
   );
   // 插入片段到游標處（編輯器）；非 SQL 連線則退而附加到結尾。
   const insertSnippet = (body: string) => {

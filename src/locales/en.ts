@@ -5357,6 +5357,17 @@ const en: Catalog = {
   "跨庫搜尋": "Cross-database search",
   "查無符合的表或資料庫": "No matching tables or databases",
   "資料庫「{name}」（點擊展開並在樹中定位）": "Database “{name}” (click to expand and locate in tree)",
+  // 動態標籤（程式碼以 t(CONSTANT) 查表，i18n-scan 的靜態字面值掃描抓不到）
+  "觸發器": "Trigger",
+  "智譜 GLM": "Zhipu GLM",
+  "鍵值": "Key-value",
+  "其他": "Other",
+  "警告": "Warning",
+  "建議": "Suggestion",
+  "情境": "Context",
+  "‹空›": "‹empty›",
+  "未匯入 .rdp 內的加密密碼（只有原電腦能解開）": "The encrypted password in the .rdp file was not imported (only the original computer can decrypt it)",
+  "不支援 RD 閘道（{src}），已略過": "Unsupported RD gateway ({src}); skipped",
 };
 
 export default en;

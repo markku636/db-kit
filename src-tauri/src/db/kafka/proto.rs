@@ -29,7 +29,7 @@ pub fn compile_pool(files: &[(String, String)], root: &str) -> AppResult<Descrip
     let mut compiler = protox::Compiler::with_file_resolver(chain);
     compiler
         .open_file(root)
-        .map_err(|e| AppError::Query(format!("編譯 .proto 失敗：{e}")))?;
+        .map_err(|e| AppError::Query(tf!("編譯 .proto 失敗：{e}", e = e)))?;
     Ok(compiler.descriptor_pool())
 }
 
@@ -95,12 +95,12 @@ pub fn resolve_message(
 /// 動態解 protobuf payload → pretty JSON。
 pub fn decode_dynamic(desc: MessageDescriptor, payload: &[u8]) -> AppResult<String> {
     let dm = DynamicMessage::decode(desc, payload)
-        .map_err(|e| AppError::Query(format!("protobuf 解碼失敗：{e}")))?;
+        .map_err(|e| AppError::Query(tf!("protobuf 解碼失敗：{e}", e = e)))?;
     let mut buf = Vec::new();
     let mut ser = serde_json::Serializer::pretty(&mut buf);
     let opts = prost_reflect::SerializeOptions::new();
     dm.serialize_with_options(&mut ser, &opts)
-        .map_err(|e| AppError::Query(format!("protobuf → JSON 失敗：{e}")))?;
+        .map_err(|e| AppError::Query(tf!("protobuf → JSON 失敗：{e}", e = e)))?;
     String::from_utf8(buf).map_err(|e| AppError::Query(e.to_string()))
 }
 

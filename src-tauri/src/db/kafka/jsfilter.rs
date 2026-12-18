@@ -32,7 +32,7 @@ impl JsFilter {
             .eval(Source::from_bytes(src.as_bytes()))
             .map_err(|e| e.to_string())?;
         if func.as_callable().is_none() {
-            return Err("運算式未編譯為函式".to_string());
+            return Err(t!("運算式未編譯為函式").to_string());
         }
         Ok(Self { ctx, func })
     }
@@ -45,7 +45,7 @@ impl JsFilter {
             .func
             .as_callable()
             .cloned()
-            .ok_or_else(|| "非可呼叫值".to_string())?;
+            .ok_or_else(|| t!("非可呼叫值").to_string())?;
         let r = callable
             .call(&JsValue::undefined(), &[arg], &mut self.ctx)
             .map_err(|e| e.to_string())?;

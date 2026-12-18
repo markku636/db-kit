@@ -44,7 +44,7 @@ impl KafkaDriver {
                         severity: "medium".into(),
                         kind: "rf1".into(),
                         target: t.name().to_string(),
-                        detail: "複本因子為 1，broker 故障即遺失資料".into(),
+                        detail: t!("複本因子為 1，broker 故障即遺失資料").into(),
                         value: 1,
                     });
                 }
@@ -70,7 +70,7 @@ impl KafkaDriver {
                         severity: "high".into(),
                         kind: "offline".into(),
                         target: t.name().to_string(),
-                        detail: format!("{offline} 個分區無 leader（離線）"),
+                        detail: tf!("{offline} 個分區無 leader（離線）", offline = offline),
                         value: offline,
                     });
                 }
@@ -79,7 +79,7 @@ impl KafkaDriver {
                         severity: "medium".into(),
                         kind: "urp".into(),
                         target: t.name().to_string(),
-                        detail: format!("{urp} 個分區未同步複寫（URP）"),
+                        detail: tf!("{urp} 個分區未同步複寫（URP）", urp = urp),
                         value: urp,
                     });
                 }
@@ -88,7 +88,11 @@ impl KafkaDriver {
                         severity: "high".into(),
                         kind: "under_min_isr".into(),
                         target: t.name().to_string(),
-                        detail: format!("{under_min} 個分區 ISR < min.insync.replicas({want_isr})，可能拒絕寫入"),
+                        detail: tf!(
+                            "{under_min} 個分區 ISR < min.insync.replicas({want_isr})，可能拒絕寫入",
+                            under_min = under_min,
+                            want_isr = want_isr
+                        ),
                         value: under_min,
                     });
                 }
@@ -107,7 +111,7 @@ impl KafkaDriver {
                                 severity: "medium".into(),
                                 kind: "group_lag".into(),
                                 target: g.name().to_string(),
-                                detail: format!("消費者群組總 lag {lag}"),
+                                detail: tf!("消費者群組總 lag {lag}", lag = lag),
                                 value: lag,
                             });
                         }

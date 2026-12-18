@@ -1967,7 +1967,7 @@ pub async fn redis_import_keys(
         Many(Vec<RedisImportKey>),
     }
     let parsed: Payload = serde_json::from_str(&payload)
-        .map_err(|e| AppError::Query(format!("匯入檔不是有效的鍵 JSON：{e}")))?;
+        .map_err(|e| AppError::Query(tf!("匯入檔不是有效的鍵 JSON：{e}", e = e)))?;
     let items = match parsed { Payload::One(x) => vec![x], Payload::Many(v) => v };
     state.manager.redis_driver(&id)?.import_keys(&database, items).await
 }
@@ -3033,7 +3033,7 @@ fn evaluate_kafka_alerts(
                 let _ = app
                     .notification()
                     .builder()
-                    .title("Kafka 告警")
+                    .title(t!("Kafka 告警"))
                     .body(&msg)
                     .show();
                 let _ = app.emit("kafka-alert", &event);
@@ -3166,7 +3166,7 @@ pub async fn kafka_alert_test(app: AppHandle, message: String) -> AppResult<()> 
     use tauri_plugin_notification::NotificationExt;
     app.notification()
         .builder()
-        .title("Kafka 告警")
+        .title(t!("Kafka 告警"))
         .body(&message)
         .show()
         .map_err(|e| AppError::Query(e.to_string()))?;

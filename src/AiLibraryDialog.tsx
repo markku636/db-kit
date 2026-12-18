@@ -91,7 +91,7 @@ function statusBadge(e: LibEntry, t: (s: string) => string): { tone: "accent" | 
   if (e.layer === "builtin") return null;
   if (e.builtin) return { tone: "warning", label: t("已修改") };
   if (e.layer === "personal") return { tone: "accent", label: t("自訂") };
-  return { tone: "info", label: e.layerLabel };
+  return { tone: "info", label: t(e.layerLabel) };
 }
 
 /** 這位人設目前被哪些功能用到（和 dbaReview / aiSkills 挑預設的規則一致）。 */
@@ -530,7 +530,7 @@ function EntryEditor({
     const msg =
       below?.layer === "builtin"
         ? t("捨棄你對「{name}」的修改，改回內建預設？所有語言變體一起還原。", { name: entryTitle(entry) })
-        : t("刪除「{layer}」裡的這份覆蓋，改回使用「{below}」的版本？", { layer: entry.layerLabel, below: below?.layerLabel ?? "" });
+        : t("刪除「{layer}」裡的這份覆蓋，改回使用「{below}」的版本？", { layer: t(entry.layerLabel), below: below ? t(below.layerLabel) : "" });
     const ok = await uiConfirm(msg, { title: t("還原預設"), danger: true, confirmText: t("還原") });
     if (ok) await run(() => deleteLibraryEntry(entry.kind, entry.name, entry.layer), t("已還原預設"));
   };
@@ -605,9 +605,9 @@ function EntryEditor({
           <div className="text-sm font-medium text-fg/90">{entryTitle(entry)}</div>
           <span className="font-mono text-[11px] text-fg/50">{entry.name}</span>
           {entry.kind === "prompt" && isDbaReviewTemplate(entry.name) && <HelpButton onClick={() => setHelpOpen(true)} />}
-          {badge ? <Badge tone={badge.tone}>{badge.label}</Badge> : <Badge tone="neutral">{entry.layerLabel}</Badge>}
+          {badge ? <Badge tone={badge.tone}>{badge.label}</Badge> : <Badge tone="neutral">{t(entry.layerLabel)}</Badge>}
           {entry.shadowed.length > 0 && !entry.builtin && (
-            <Badge tone="warning">{t("覆蓋了 {layers}", { layers: entry.shadowed.map((s) => s.layerLabel).join(" / ") })}</Badge>
+            <Badge tone="warning">{t("覆蓋了 {layers}", { layers: entry.shadowed.map((s) => t(s.layerLabel)).join(" / ") })}</Badge>
           )}
           {!editable && (
             <span className="inline-flex items-center gap-1 text-[11px] text-fg/45">

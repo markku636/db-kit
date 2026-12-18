@@ -132,7 +132,7 @@ export default function AiSettingsDialog({
               <option value="">{t("（選擇以帶入）")}</option>
               {presetsFor(target).map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.label}
+                  {t(p.label)}
                   {p.local ? t("（地端）") : ""} · {p.baseUrl}
                 </option>
               ))}
@@ -209,7 +209,7 @@ export default function AiSettingsDialog({
             <Select value={assistantName} onChange={(e) => void updateLibrarySettings({ assistant_persona: e.target.value }).catch(() => {})}>
               {assistantList.map((e) => (
                 <option key={e.name} value={e.name}>
-                  {entryTitle(e)} · {e.layerLabel}
+                  {entryTitle(e)} · {t(e.layerLabel)}
                 </option>
               ))}
             </Select>
