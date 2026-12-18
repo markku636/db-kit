@@ -789,10 +789,17 @@ function SettingsDialog({ open, onClose }: { open: boolean; onClose: () => void 
   const setLang = useLang((s) => s.setLang);
   const [guard, setGuard] = useState<QueryGuard>(loadQueryGuard);
   const [autoUpdate, setAutoUpdate] = useState<boolean>(autoCheckEnabled);
+  const [section, setSection] = useState<"general" | "appearance" | "security" | "ai" | "advanced">("general");
   // AI 與整合的二級選單；資源庫有未存修改時，離開前要先確認（與原本彈窗關閉時一致）。
   const [aiTab, setAiTab] = useState<"assistant" | "library" | "mcp" | "tenon">("assistant");
   const [aiLibDirty, setAiLibDirty] = useState(false);
+  const [aiMenuOpen, setAiMenuOpen] = useState(true);
+  const contentRef = useRef<HTMLDivElement>(null);
   useEffect(() => { if (!open) setAiLibDirty(false); }, [open]);
+  // 切換設定分類 / AI 二級子頁時，右側內容捲回頂端（否則同一個 scroll container 會停在上一頁的位置）。
+  useLayoutEffect(() => {
+    if (contentRef.current) contentRef.current.scrollTop = 0;
+  }, [open, section, aiTab]);
   const themeId = useTheme((s) => s.themeId);
   const setThemeId = useTheme((s) => s.setThemeId);
   const uiFontSize = useUiFont((s) => s.size);
@@ -818,7 +825,6 @@ function SettingsDialog({ open, onClose }: { open: boolean; onClose: () => void 
   };
 
   // 設定對話框改為「左導覽 + 右內容」：項目多時不必一直往下捲（issue #10）。
-  const [section, setSection] = useState<"general" | "appearance" | "security" | "ai" | "advanced">("general");
   const shellAuto = useShellAuto((s) => s.enabled);
   const setShellAuto = useShellAuto((s) => s.setEnabled);
   const navItems: { id: typeof section; label: string; icon: LucideIcon }[] = [
@@ -867,18 +873,28 @@ function SettingsDialog({ open, onClose }: { open: boolean; onClose: () => void 
           {navItems.map((n) => (
             <div key={n.id}>
               <button type="button"
-                onClick={() => { if (section !== n.id) void navigateSettings(() => setSection(n.id)); }}
+                onClick={() => {
+                  if (n.id === "ai") {
+                    if (section !== "ai") {
+                      void navigateSettings(() => { setSection("ai"); setAiMenuOpen(true); });
+                    } else {
+                      setAiMenuOpen((v) => !v);
+                    }
+                    return;
+                  }
+                  if (section !== n.id) void navigateSettings(() => setSection(n.id));
+                }}
                 aria-current={section === n.id ? "true" : undefined}
-                aria-expanded={n.id === "ai" ? section === "ai" : undefined}
+                aria-expanded={n.id === "ai" ? section === "ai" && aiMenuOpen : undefined}
                 className={`w-full flex items-center gap-2 px-2.5 py-2 rounded text-left text-sm ${
                   section === n.id ? "bg-accent/15 text-fg" : "text-fg/60 hover:bg-fg/5"
                 }`}>
                 <Icon icon={n.icon} size={15} /> {n.label}
                 {n.id === "ai" && (
-                  <Icon icon={ChevronRight} size={12} className={`ml-auto text-fg/35 transition-transform ${section === "ai" ? "rotate-90" : ""}`} />
+                  <Icon icon={ChevronRight} size={12} className={`ml-auto text-fg/35 transition-transform ${section === "ai" && aiMenuOpen ? "rotate-90" : ""}`} />
                 )}
               </button>
-              {n.id === "ai" && section === "ai" && (
+              {n.id === "ai" && section === "ai" && aiMenuOpen && (
                 <div className="mt-1 ml-3 pl-2 border-l border-fg/10 space-y-0.5">
                   {aiTabs.map((a) => (
                     <button key={a.id} type="button"
@@ -895,7 +911,7 @@ function SettingsDialog({ open, onClose }: { open: boolean; onClose: () => void 
             </div>
           ))}
         </nav>
-        <div className={`flex-1 min-w-0 min-h-0 ${
+        <div ref={contentRef} data-settings-content="" className={`flex-1 min-w-0 min-h-0 ${
           section === "ai" && aiTab === "library" ? "flex flex-col" : "overflow-auto p-5 space-y-4"
         }`}>
           {section === "general" && (

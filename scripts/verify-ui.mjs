@@ -4839,6 +4839,12 @@ const CASES = {
     await page.getByRole("button", { name: "AI 與整合", exact: true }).click();
     await sleep(200);
     const lib = page.locator('[role="dialog"]').last();
+    await lib.getByRole("button", { name: "AI 與整合", exact: true }).click();
+    await sleep(150);
+    check("AI 與整合二級選單可收起", (await lib.getByRole("button", { name: "MCP 伺服器", exact: true }).count()) === 0);
+    await lib.getByRole("button", { name: "AI 與整合", exact: true }).click();
+    await sleep(150);
+    check("AI 與整合二級選單可再展開", (await lib.getByRole("button", { name: "MCP 伺服器", exact: true }).count()) === 1);
     await lib.getByRole("button", { name: "AI 資源庫", exact: true }).click();
     await page.waitForFunction(() => document.body.innerText.includes("正式環境守門員"), null, { timeout: 8000 }).catch(() => {});
     check("AI 資源庫平鋪在設定右側，沒有第二層彈窗", (await page.getByRole("dialog").count()) === 1 && (await lib.innerText()).includes("AI 扮演誰"));
@@ -5244,6 +5250,16 @@ const CASES = {
       (await page.getByRole("dialog").count()) === 1 && (await dlg.innerText()).includes("開放哪些連線"));
     let snippet = await dlg.locator("pre").first().innerText();
     check("從設定頁開：多連線模式，片段沒有 --conn", snippet.includes('"mcp"') && !snippet.includes("--conn"), snippet);
+    // 捲到底 → 切到另一個子頁 → 切回來，右側要回到頂端（不能停在上一頁的位置）。
+    const pane = dlg.locator("[data-settings-content]");
+    await pane.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    check("MCP 設定內容可捲動", await pane.evaluate((el) => el.scrollTop > 0));
+    await dlg.getByRole("button", { name: "Tenon 裝置目錄", exact: true }).click();
+    await sleep(200);
+    await dlg.getByRole("button", { name: "MCP 伺服器", exact: true }).click();
+    await dlg.getByText("設定內容", { exact: true }).waitFor({ timeout: 6000 }).catch(() => {});
+    await sleep(200);
+    check("切回 MCP 子頁後內容捲回頂端", await pane.evaluate((el) => el.scrollTop === 0));
     await page.keyboard.press("Escape");
     await sleep(300);
     check("按 Esc 關閉設定", (await page.getByRole("dialog").count()) === 0);
