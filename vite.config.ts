@@ -12,7 +12,13 @@ const pkg = JSON.parse(
 export default defineConfig({
   plugins: [react()],
   clearScreen: false,
-  server: { port: 1420, strictPort: true },
+  server: {
+    port: 1420,
+    strictPort: true,
+    // Windows 上 Rust 增量建置會鎖住 target/ 內的執行檔，Vite 的檔案監看若掃進去會
+    // 以 EBUSY 直接讓 dev server 崩潰（tauri dev 同時在跑 cargo）。Rust 端由 Tauri CLI 監控。
+    watch: { ignored: ["**/src-tauri/**"] },
+  },
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),
     // 外部 gateway（External）連線類型的顯示開關。開源版預設不顯示（無內建驅動，選了也僅回 Unsupported）；
