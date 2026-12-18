@@ -57,14 +57,6 @@ pub struct RoutineSig {
     pub return_type: Option<String>,
 }
 
-impl RoutineSig {
-    /// 以正規化名稱找參數（忽略大小寫、`@`、`p_` 前綴與底線）。
-    pub fn find_param(&self, given: &str) -> Option<&ParamInfo> {
-        let want = norm_param(given);
-        self.params.iter().find(|p| norm_param(&p.name) == want)
-    }
-}
-
 /// 參數名正規化：`@CustomerID` / `p_customer_id` / `customer_id` 都收斂成 `customerid`，
 /// 讓同一份測試檔在來源引擎與 PG 版本之間不必重寫參數名。
 pub fn norm_param(name: &str) -> String {

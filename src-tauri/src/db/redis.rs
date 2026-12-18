@@ -980,7 +980,7 @@ impl DatabaseDriver for RedisDriver {
         // 目前 master 的實際位址，後續所有 DB 連線都打到 master（仿 ARDM 的 Sentinel Support）。
         if let Some(master) = sentinel_master(config).filter(|s| !s.is_empty()) {
             let mut sentinel = redis::sentinel::Sentinel::build(vec![info.clone()])
-                .map_err(|e| AppError::Connect(format!("建立 Sentinel 失敗：{e}")))?;
+                .map_err(|e| AppError::Connect(tf!("建立 Sentinel 失敗：{e}", e = e)))?;
             // 不帶 SentinelNodeConnectionInfo 的話，找到的 master 連線會沒有帳密 / TLS，
             // 之後每次操作都 NOAUTH 或 TLS 失敗。要把原本的認證與加密設定一併帶過去。
             let node = redis::sentinel::SentinelNodeConnectionInfo {
@@ -992,7 +992,7 @@ impl DatabaseDriver for RedisDriver {
             let master_client = sentinel
                 .async_master_for(master, Some(&node))
                 .await
-                .map_err(|e| AppError::Connect(format!("找不到 Sentinel master「{master}」：{e}")))?;
+                .map_err(|e| AppError::Connect(tf!("找不到 Sentinel master「{master}」：{e}", master = master, e = e)))?;
             info = master_client.get_connection_info().clone();
         }
 
@@ -2257,8 +2257,14 @@ mod tests {
         enum Payload { One(RedisImportKey), Many(Vec<RedisImportKey>) }
         let one = r#"{"key":"k","type":"string","ttl":60,"value":"v","partial":false}"#;
         let arr = format!("[{one}]");
-        assert!(serde_json::from_str::<Payload>(one).is_ok());
-        assert!(serde_json::from_str::<Payload>(&arr).is_ok());
+        match serde_json::from_str::<Payload>(one).unwrap() {
+            Payload::One(k) => assert_eq!(k.key, "k"),
+            Payload::Many(_) => panic!("預期單筆匯出"),
+        }
+        match serde_json::from_str::<Payload>(&arr).unwrap() {
+            Payload::Many(v) => assert_eq!(v.len(), 1),
+            Payload::One(_) => panic!("預期陣列匯出"),
+        }
     }
 
     #[test]

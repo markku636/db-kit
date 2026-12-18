@@ -51,7 +51,7 @@ fn build_tail_blocking(
                 .topics()
                 .iter()
                 .find(|t| t.name() == topic)
-                .ok_or_else(|| AppError::Query(format!("找不到主題 {topic}")))?;
+                .ok_or_else(|| AppError::Query(tf!("找不到主題 {topic}", topic = topic)))?;
             t.partitions().iter().map(|p| p.id()).collect()
         }
     };

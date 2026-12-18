@@ -1,5 +1,5 @@
 import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
-import { api, hostLabel, isContainerKind, onKafkaAlert, isProdConn, missingCredentials, ConnectionConfig, ConnGroup, DbKind, KIND_META, PoolStatus, QueryResult, TableInfo, RoutineInfo, type AppLockStatus, type ExportFormat, type SearchHit, type ErRelation } from "./api";
+import { api, hostLabel, isContainerKind, onKafkaAlert, isProdConn, missingCredentials, ConnectionConfig, ConnGroup, DbKind, KIND_META, PoolStatus, QueryResult, TableInfo, RoutineInfo, type AppLockStatus, type ExportFormat, type SearchHit, type ErRelation, type LocalShellInfo, type LocalShellList } from "./api";
 import { useStore, type SelectedNode } from "./store";
 import { useConnFileSync } from "./useConnFileSync";
 import { useVirtualRows } from "./useVirtualRows";
@@ -105,7 +105,7 @@ import { WinEnvSettings } from "./WinEnvSettings";
 import { useAutoLock } from "./autoLock";
 import Icon from "./ui/Icon";
 import {
-  Button, EmptyState, MenuPanel, Modal, Field, IconButton, ModalViewControls, useModalView,
+  Button, EmptyState, MenuPanel, Modal, Field, IconButton, ModalViewControls, SearchableSelect, useModalView,
   setCodeFontSize, CODE_FONT_DEFAULT, CODE_FONT_MIN, CODE_FONT_MAX,
 } from "./ui/index";
 import { useUiFont, UI_FONT_STEPS } from "./uiFont";
@@ -134,7 +134,7 @@ const SchemaReviewDialog = lazyOverlay(() => import("./SchemaReviewDialog"));
 //      隨 SqlEditor / MongoQueryEditor 的 chunk 延後載入（manualChunks 見 vite.config.ts）。----
 const ConnectionDialog = lazyOverlay(() => import("./ConnectionDialog"));
 const AiLibraryDialog = lazyOverlay(() => import("./AiLibraryDialog"));
-const McpSetupDialog = lazyOverlay(() => import("./McpSetupDialog"));
+const McpSetupDialog = lazyOverlay<{ embedded?: boolean; active?: boolean; presetConn?: string | null }>(() => import("./McpSetupDialog"));
 const ExportConnectionsDialog = lazyOverlay(() => import("./ExportConnectionsDialog"));
 const BackupDialog = lazyOverlay(() => import("./BackupDialog"));
 const ErDiagram = lazyOverlay(() => import("./ErDiagram"));
@@ -311,6 +311,22 @@ export default function App() {
     setSplash("done");
   };
   const { connections, connGroups, connectedIds, activeId } = useStore();
+  // 本機可用的 shell（後端掃 PATH / 常見安裝目錄 / 環境變數）：側欄「本機連線」列出可選。
+  const [localShells, setLocalShells] = useState<LocalShellList | null>(null);
+  useEffect(() => {
+    let alive = true;
+    api.localTermShells()
+      .then((list) => { if (alive) setLocalShells(list); })
+      .catch(() => undefined);
+    return () => { alive = false; };
+  }, []);
+  const openLocalShell = useCallback((shell?: LocalShellInfo) => {
+    useStore.getState().openLocalTab(
+      shell
+        ? { title: shell.label, shell: shell.id }
+        : { title: t("本機終端機") },
+    );
+  }, [t]);
   const savedMgr = useStore((s) => s.savedMgr);
   const reviewRun = useStore((s) => s.reviewRun);
   const spTest = useStore((s) => s.spTest);
@@ -556,6 +572,8 @@ export default function App() {
       <div className="flex-1 flex min-h-0">
         <Sidebar
           width={sidebar.size}
+          localShells={localShells}
+          onOpenLocalShell={(shell) => openLocalShell(shell)}
           onEdit={(c) => setDialog({ initial: c })}
           onNewConnection={(kind, groupId) => setDialog({ initial: null, initialKind: kind, groupId })}
           onEditSsh={(s, folderId) => setSshDialog({ initial: s, folderId: folderId ?? null })}
@@ -565,7 +583,11 @@ export default function App() {
           onLockNow={lockStatus?.password || lockStatus?.biometric ? () => setRelocked(true) : null}
         />
         <Splitter axis="x" onPointerDown={sidebar.onPointerDown} />
-        <MainArea onNewConnection={() => setDialog({ initial: null })} onNewSshSession={() => setSshDialog({ initial: null, folderId: null })} />
+        <MainArea
+          onNewConnection={() => setDialog({ initial: null })}
+          onNewSshSession={() => setSshDialog({ initial: null, folderId: null })}
+          onNewLocalTerminal={() => openLocalShell()}
+        />
         <InfoPanel />
         <AssistantPanel />
       </div>
@@ -616,7 +638,7 @@ export default function App() {
           onClose={() => setDialog(null)}
           onNewSsh={(prefill) => { setDialog(null); setSshDialog({ initial: null, folderId: null, prefill }); }}
           onNewRemoteDesktop={(prefill, protocol) => { setDialog(null); setRdDialog({ initial: null, folderId: null, protocol, prefill }); }}
-          onNewLocalTerminal={() => { setDialog(null); useStore.getState().openLocalTab({ title: t("本機終端機") }); }}
+          onNewLocalTerminal={() => { setDialog(null); openLocalShell(); }}
           onSaved={async (c) => {
             try {
               await api.saveConnection(c);
@@ -767,12 +789,17 @@ function SettingsDialog({ open, onClose }: { open: boolean; onClose: () => void 
   const setLang = useLang((s) => s.setLang);
   const [guard, setGuard] = useState<QueryGuard>(loadQueryGuard);
   const [autoUpdate, setAutoUpdate] = useState<boolean>(autoCheckEnabled);
-  const [aiLibOpen, setAiLibOpen] = useState(false);
-  const [aiSettingsOpen, setAiSettingsOpen] = useState(false);
-  // 設定對話框常駐不卸載：關掉設定時一併收起資源庫，否則下次開設定會直接跳出上次沒關的資源庫。
-  useEffect(() => {
-    if (!open) { setAiLibOpen(false); setAiSettingsOpen(false); }
-  }, [open]);
+  const [section, setSection] = useState<"general" | "appearance" | "security" | "ai" | "advanced">("general");
+  // AI 與整合的二級選單；資源庫有未存修改時，離開前要先確認（與原本彈窗關閉時一致）。
+  const [aiTab, setAiTab] = useState<"assistant" | "library" | "mcp" | "tenon">("assistant");
+  const [aiLibDirty, setAiLibDirty] = useState(false);
+  const [aiMenuOpen, setAiMenuOpen] = useState(true);
+  const contentRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (!open) setAiLibDirty(false); }, [open]);
+  // 切換設定分類 / AI 二級子頁時，右側內容捲回頂端（否則同一個 scroll container 會停在上一頁的位置）。
+  useLayoutEffect(() => {
+    if (contentRef.current) contentRef.current.scrollTop = 0;
+  }, [open, section, aiTab]);
   const themeId = useTheme((s) => s.themeId);
   const setThemeId = useTheme((s) => s.setThemeId);
   const uiFontSize = useUiFont((s) => s.size);
@@ -798,7 +825,6 @@ function SettingsDialog({ open, onClose }: { open: boolean; onClose: () => void 
   };
 
   // 設定對話框改為「左導覽 + 右內容」：項目多時不必一直往下捲（issue #10）。
-  const [section, setSection] = useState<"general" | "appearance" | "security" | "ai" | "advanced">("general");
   const shellAuto = useShellAuto((s) => s.enabled);
   const setShellAuto = useShellAuto((s) => s.setEnabled);
   const navItems: { id: typeof section; label: string; icon: LucideIcon }[] = [
@@ -808,32 +834,86 @@ function SettingsDialog({ open, onClose }: { open: boolean; onClose: () => void 
     { id: "ai", label: t("AI 與整合"), icon: Sparkles },
     { id: "advanced", label: t("進階"), icon: Cog },
   ];
+  const aiTabs: { id: typeof aiTab; label: string; icon: LucideIcon }[] = [
+    { id: "assistant", label: t("AI 助手"), icon: Sparkles },
+    { id: "library", label: t("AI 資源庫"), icon: Library },
+    { id: "mcp", label: t("MCP 伺服器"), icon: PlugZap },
+    { id: "tenon", label: t("Tenon 裝置目錄"), icon: Network },
+  ];
+  // 資源庫的未存修改：切換任何設定分類 / 子頁或關閉設定前先確認，避免靜默丟掉編輯。
+  const confirmDiscardAiLib = async () => {
+    if (!(section === "ai" && aiTab === "library" && aiLibDirty)) return true;
+    const ok = await uiConfirm(t("有未儲存的修改，要捨棄嗎？"), { title: t("未儲存的修改"), danger: true, confirmText: t("捨棄") });
+    if (ok) setAiLibDirty(false);
+    return ok;
+  };
+  const navigateSettings = async (fn: () => void) => {
+    if (!(await confirmDiscardAiLib())) return;
+    fn();
+  };
+  const closeSettings = async () => {
+    if (!(await confirmDiscardAiLib())) return;
+    onClose();
+  };
 
   return (
     <Modal
       open={open}
-      onClose={onClose}
+      onClose={() => void closeSettings()}
       title={t("設定")}
       icon={Cog}
-      size="xl"
+      size={section === "ai" && aiTab === "library" ? "full" : "xl"}
       className="!h-[min(82vh,780px)]"
       bodyClassName="p-0 flex min-h-0"
-      footer={<Button variant="ghost" onClick={onClose}>{t("關閉")}</Button>}
+      footer={<Button variant="ghost" onClick={() => void closeSettings()}>{t("關閉")}</Button>}
     >
       <div className="flex w-full min-h-0">
         <nav className="w-44 shrink-0 border-r border-fg/10 bg-app/30 p-2 space-y-1 overflow-auto"
           aria-label={t("設定分類")}>
           {navItems.map((n) => (
-            <button key={n.id} type="button" onClick={() => setSection(n.id)}
-              aria-current={section === n.id ? "true" : undefined}
-              className={`w-full flex items-center gap-2 px-2.5 py-2 rounded text-left text-sm ${
-                section === n.id ? "bg-accent/15 text-fg" : "text-fg/60 hover:bg-fg/5"
-              }`}>
-              <Icon icon={n.icon} size={15} /> {n.label}
-            </button>
+            <div key={n.id}>
+              <button type="button"
+                onClick={() => {
+                  if (n.id === "ai") {
+                    if (section !== "ai") {
+                      void navigateSettings(() => { setSection("ai"); setAiMenuOpen(true); });
+                    } else {
+                      setAiMenuOpen((v) => !v);
+                    }
+                    return;
+                  }
+                  if (section !== n.id) void navigateSettings(() => setSection(n.id));
+                }}
+                aria-current={section === n.id ? "true" : undefined}
+                aria-expanded={n.id === "ai" ? section === "ai" && aiMenuOpen : undefined}
+                className={`w-full flex items-center gap-2 px-2.5 py-2 rounded text-left text-sm ${
+                  section === n.id ? "bg-accent/15 text-fg" : "text-fg/60 hover:bg-fg/5"
+                }`}>
+                <Icon icon={n.icon} size={15} /> {n.label}
+                {n.id === "ai" && (
+                  <Icon icon={ChevronRight} size={12} className={`ml-auto text-fg/35 transition-transform ${section === "ai" && aiMenuOpen ? "rotate-90" : ""}`} />
+                )}
+              </button>
+              {n.id === "ai" && section === "ai" && aiMenuOpen && (
+                <div className="mt-1 ml-3 pl-2 border-l border-fg/10 space-y-0.5">
+                  {aiTabs.map((a) => (
+                    <button key={a.id} type="button"
+                      onClick={() => { if (aiTab !== a.id) void navigateSettings(() => setAiTab(a.id)); }}
+                      aria-current={aiTab === a.id ? "true" : undefined}
+                      className={`w-full flex items-center gap-2 px-2 py-1.5 rounded text-left text-xs ${
+                        aiTab === a.id ? "bg-accent/10 text-fg" : "text-fg/55 hover:bg-fg/5"
+                      }`}>
+                      <Icon icon={a.icon} size={13} /> {a.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           ))}
         </nav>
-        <div className="flex-1 min-w-0 overflow-auto p-5 space-y-4">
+        <div ref={contentRef} data-settings-content="" className={`flex-1 min-w-0 min-h-0 ${
+          section === "ai" && aiTab === "library" ? "flex flex-col" : "overflow-auto p-5 space-y-4"
+        }`}>
           {section === "general" && (
             <>
               <div className="space-y-3">
@@ -965,19 +1045,26 @@ function SettingsDialog({ open, onClose }: { open: boolean; onClose: () => void 
             </>
           )}
 
-          {section === "ai" && (
+          {section === "ai" && aiTab === "library" && (
+            <AiLibraryDialog
+              open={open}
+              embedded
+              onClose={() => undefined}
+              onDirtyChange={setAiLibDirty}
+            />
+          )}
+
+          {section === "ai" && aiTab === "assistant" && (
             <>
-              <div className="space-y-3">
-                <div className="text-sm font-medium text-fg/90 flex items-center gap-2">
-                  <Icon icon={Sparkles} size={15} /> {t("AI 助手")}
-                </div>
-                <p className="text-xs text-fg/50 leading-relaxed">
-                  {t("AI 助手的供應商、金鑰、人設與技能集中在「AI 設定」；各 API 供應商可分別設定自己的模型，切換供應商即套用對應模型。")}
-                </p>
-                <Button variant="secondary" icon={Sparkles} onClick={() => setAiSettingsOpen(true)}>
-                  {t("AI 設定…")}
-                </Button>
+              <div className="text-sm font-medium text-fg/90 flex items-center gap-2">
+                <Icon icon={Sparkles} size={15} /> {t("AI 助手")}
               </div>
+              <AiSettingsDialog
+                open={open}
+                embedded
+                onClose={() => undefined}
+                onOpenLibrary={() => setAiTab("library")}
+              />
               <div className="pt-4 border-t border-fg/10 space-y-2">
                 <label className="flex items-start gap-2 text-sm text-fg/80 cursor-pointer select-none">
                   <input type="checkbox" className="mt-0.5" checked={shellAuto}
@@ -990,31 +1077,19 @@ function SettingsDialog({ open, onClose }: { open: boolean; onClose: () => void 
                   </span>
                 </label>
               </div>
-              <div className="pt-4 border-t border-fg/10 space-y-2">
-                <div className="text-sm font-medium text-fg/90 flex items-center gap-2">
-                  <Icon icon={Library} size={15} /> {t("AI 資源庫")}
-                </div>
-                <p className="text-xs text-fg/50 leading-relaxed">
-                  {t("AI 助手與 DBA 審查用的人設、技能與提示範本都是可編輯的 Markdown 檔，格式相容 Claude Code / Codex；可覆蓋內建版本、加入團隊資料夾，並一鍵同步過去。")}
-                </p>
-                <Button variant="secondary" icon={Library} onClick={() => setAiLibOpen(true)}>
-                  {t("開啟 AI 資源庫…")}
-                </Button>
-              </div>
-              <div className="pt-4 border-t border-fg/10 space-y-2">
-                <div className="text-sm font-medium text-fg/90 flex items-center gap-2">
-                  <Icon icon={PlugZap} size={15} /> {t("MCP 伺服器")}
-                </div>
-                <p className="text-xs text-fg/50 leading-relaxed">
-                  {t("把資料庫接到 Claude Code、Codex、Cursor、VS Code 等 AI 工具：可選全部連線或單一連線、資料庫與 SSH 主機，一鍵寫進它們的設定，或在背景開一個本機 HTTP 伺服器。")}
-                </p>
-                <Button variant="secondary" icon={PlugZap} onClick={() => { onClose(); useMcpDialog.getState().show(null); }}>
-                  {t("設定 MCP…")}
-                </Button>
-              </div>
-              <TenonSettings />
             </>
           )}
+
+          {section === "ai" && aiTab === "mcp" && (
+            <>
+              <div className="text-sm font-medium text-fg/90 flex items-center gap-2">
+                <Icon icon={PlugZap} size={15} /> {t("MCP 伺服器（接到 AI 工具）")}
+              </div>
+              <McpSetupDialog embedded active={open} presetConn={null} />
+            </>
+          )}
+
+          {section === "ai" && aiTab === "tenon" && <TenonSettings />}
 
           {section === "advanced" && (
             <>
@@ -1025,8 +1100,6 @@ function SettingsDialog({ open, onClose }: { open: boolean; onClose: () => void 
           )}
         </div>
       </div>
-      {aiLibOpen && <AiLibraryDialog open onClose={() => setAiLibOpen(false)} />}
-      {aiSettingsOpen && <AiSettingsDialog open onClose={() => setAiSettingsOpen(false)} />}
     </Modal>
   );
 }
@@ -1436,10 +1509,21 @@ function MenuItems({ nodes, onClose }: { nodes: MenuNode[]; onClose: () => void 
 // ---- 左側連線/物件樹 ----
 /** 側欄某個資料庫種類區塊的摺疊鍵（每個種類各一個）。 */
 const kindSectionKey = (k: DbKind) => `db-kit:connKindCollapsed:${k}`;
+const LOCAL_SHELLS_COLLAPSED_KEY = "db-kit:localShellsCollapsed";
 
-function Sidebar({ onEdit, onNewConnection, onEditSsh, onEditRd, onImportRdp, width, onAdvSearch, onLockNow }: { onEdit: (c: ConnectionConfig) => void; onNewConnection: (kind?: DbKind, groupId?: string | null) => void; onEditSsh: (s: SshSession | null, folderId?: string | null) => void; onEditRd: (s: RdSession | null, folderId?: string | null) => void; onImportRdp: () => void; width: number; onAdvSearch: (connId: string, kind: DbKind) => void; onLockNow: (() => void) | null }) {
+function Sidebar({ onEdit, onNewConnection, onEditSsh, onEditRd, onImportRdp, width, onAdvSearch, onLockNow, localShells, onOpenLocalShell }: { onEdit: (c: ConnectionConfig) => void; onNewConnection: (kind?: DbKind, groupId?: string | null) => void; onEditSsh: (s: SshSession | null, folderId?: string | null) => void; onEditRd: (s: RdSession | null, folderId?: string | null) => void; onImportRdp: () => void; width: number; onAdvSearch: (connId: string, kind: DbKind) => void; onLockNow: (() => void) | null; localShells: LocalShellList | null; onOpenLocalShell: (shell: LocalShellInfo) => void }) {
   const t = useT();
   const { connections, connGroups, connectedIds, activeId, setActive, selectedNode, selectNode, readonlyConns, tempUnlocks } = useStore();
+  // 本機連線區塊的摺疊狀態（與 SSH 主機的 SECTION_KEY 一樣記在 localStorage）。
+  const [localShellsCollapsed, setLocalShellsCollapsed] = useState(() => {
+    try { return localStorage.getItem(LOCAL_SHELLS_COLLAPSED_KEY) === "1"; } catch { return false; }
+  });
+  const toggleLocalShellsCollapsed = () =>
+    setLocalShellsCollapsed((v) => {
+      const next = !v;
+      try { localStorage.setItem(LOCAL_SHELLS_COLLAPSED_KEY, next ? "1" : "0"); } catch { /* 忽略 */ }
+      return next;
+    });
   // ---- 連線群組（側欄「種類 > 群組」排版）----
   // 分組 UI（區塊標題、群組列、拖曳、改名、刪除、摺疊）在 sidebar/GroupedSection，與 SSH / 遠端桌面共用；
   // 這裡只負責把某個種類的排版變更合併回全域陣列並落地（群組與歸屬順序持久化在 connections.json）。
@@ -2834,16 +2918,21 @@ function Sidebar({ onEdit, onNewConnection, onEditSsh, onEditRd, onImportRdp, wi
 
   const menuConn = menu ? connections.find((x) => x.id === menu.id) ?? null : null;
 
-  // 搜尋過濾：連線依名稱、物件依名稱；搜尋物件名也會讓其所屬連線浮現。
+  // 搜尋過濾：連線、資料庫、物件都依名稱；搜尋資料庫 / 物件名也會讓其所屬連線浮現。
   const q = filter.trim().toLowerCase();
   const objNames = (o: DbObjects) =>
     [...o.tables, ...o.views].map((x) => x.name).concat([...o.procedures, ...o.functions].map((r) => r.name));
-  const connTableMatches = (connId: string) =>
-    Object.entries(expandedDbs).some(
-      ([k, o]) => k.startsWith(`${connId}:`) && objNames(o).some((n) => n.toLowerCase().includes(q))
-    );
+  const dbNodeLabel = (c: ConnectionConfig, db: string) =>
+    redisDbLabel(redisDbNames, c.id, db) ?? containerDbNode(c.kind, db)?.label ?? db;
+  const dbNameMatches = (c: ConnectionConfig, db: string) =>
+    !q || db.toLowerCase().includes(q) || dbNodeLabel(c, db).toLowerCase().includes(q);
+  const dbVisible = (c: ConnectionConfig, db: string) => {
+    if (!q || c.name.toLowerCase().includes(q) || dbNameMatches(c, db)) return true;
+    const o = expandedDbs[`${c.id}:${db}`];
+    return !!o && objNames(o).some((n) => n.toLowerCase().includes(q));
+  };
   const connVisible = (c: ConnectionConfig) =>
-    !q || c.name.toLowerCase().includes(q) || connTableMatches(c.id);
+    !q || c.name.toLowerCase().includes(q) || (databases[c.id] ?? []).some((db) => dbVisible(c, db));
   const tableVisible = (connName: string, tName: string) =>
     !q || connName.toLowerCase().includes(q) || tName.toLowerCase().includes(q);
   const visibleConns = connections.filter(connVisible);
@@ -2931,7 +3020,7 @@ function Sidebar({ onEdit, onNewConnection, onEditSsh, onEditRd, onImportRdp, wi
           <div className="pl-7 pr-3 py-1 text-fg/25 text-xs">{t("（無資料庫）")}</div>
         )}
         {connected && !treeCollapsed &&
-          (databases[c.id] ?? []).map((db) => {
+          (databases[c.id] ?? []).filter((db) => dbVisible(c, db)).map((db) => {
             const dbKey = `${c.id}:${db}`;
             const objs = expandedDbs[dbKey];
             const loading = loadingDbs.has(dbKey);
@@ -2939,6 +3028,9 @@ function Sidebar({ onEdit, onNewConnection, onEditSsh, onEditRd, onImportRdp, wi
             // external（gateway）走 SQL 分支：用資料夾 + 每庫篩選框（適合大量表），右鍵亦可新增查詢。
             const isSqlKind = isMysqlFamily(c.kind) || c.kind === "postgres" || c.kind === "sqlite" || c.kind === "external" || c.kind === "mssql" || c.kind === "oracle";
             const canRoutines = supportsRoutines(c.kind);
+            // 全域搜尋命中資料庫名時，該庫底下所有物件視為符合（與連線名命中時的行為一致）。
+            const dbNameHit = !!q && dbNameMatches(c, db);
+            const objNameVisible = (name: string) => tableVisible(c.name, name) || dbNameHit;
 
             // 樹中的單一資料表 / 視圖節點（沿用選取 / 雙擊開啟 / 右鍵產生 SQL）。indent 控制縮排深度。
             const objNode = (obj: TableInfo, indent: string, label?: string) => (
@@ -3036,6 +3128,7 @@ function Sidebar({ onEdit, onNewConnection, onEditSsh, onEditRd, onImportRdp, wi
             return (
               <div key={db}>
                 <div
+                  data-db-node={db}
                   onClick={() => {
                     toggleDb(c.id, db);
                     setActive(c.id);
@@ -3058,17 +3151,17 @@ function Sidebar({ onEdit, onNewConnection, onEditSsh, onEditRd, onImportRdp, wi
                       : <Icon icon={ChevronRight} size={13} className={`text-fg/35 transition-transform ${objs ? "rotate-90" : ""}`} />}
                   </span>
                   <span className="shrink-0 flex" style={{ color: meta.color }}><Icon icon={containerDbNode(c.kind, db)?.icon ?? Database} size={14} /></span>
-                  <span className="truncate">{redisDbLabel(redisDbNames, c.id, db) ?? containerDbNode(c.kind, db)?.label ?? db}</span>
+                  <span className="truncate">{dbNodeLabel(c, db)}</span>
                 </div>
 
                 {objs && isSqlKind && (() => {
                   // 每庫獨立篩選（與全域搜尋 AND）；套用後再算數量，使資料夾徽章與顯示列數一致。
                   const dq = (dbFilter[dbKey] ?? "").trim().toLowerCase();
                   const dbMatch = (name: string) => !dq || name.toLowerCase().includes(dq);
-                  const vTables = objs.tables.filter((o) => tableVisible(c.name, o.name) && dbMatch(o.name));
-                  const vViews = objs.views.filter((o) => tableVisible(c.name, o.name) && dbMatch(o.name));
-                  const vProcs = objs.procedures.filter((r) => tableVisible(c.name, r.name) && dbMatch(r.name));
-                  const vFns = objs.functions.filter((r) => tableVisible(c.name, r.name) && dbMatch(r.name));
+                  const vTables = objs.tables.filter((o) => objNameVisible(o.name) && dbMatch(o.name));
+                  const vViews = objs.views.filter((o) => objNameVisible(o.name) && dbMatch(o.name));
+                  const vProcs = objs.procedures.filter((r) => objNameVisible(r.name) && dbMatch(r.name));
+                  const vFns = objs.functions.filter((r) => objNameVisible(r.name) && dbMatch(r.name));
                   return (
                     <>
                       <div className="pl-11 pr-3 py-1">
@@ -3099,7 +3192,7 @@ function Sidebar({ onEdit, onNewConnection, onEditSsh, onEditRd, onImportRdp, wi
 
                 {objs && c.kind === "kubernetes" && (() => {
                   // Kubernetes：依種類分資料夾（table 名稱是 `種類/名稱`）；資料夾預設收合，Pod 多時也不會一展開就淹沒側欄。
-                  const visible = objs.tables.filter((o) => tableVisible(c.name, o.name));
+                  const visible = objs.tables.filter((o) => objNameVisible(o.name));
                   const kinds = db === K8S_CLUSTER_DB ? K8S_CLUSTER_TREE_KINDS : K8S_TREE_KINDS;
                   const groups = new Map<string, TableInfo[]>();
                   for (const o of visible) {
@@ -3121,7 +3214,7 @@ function Sidebar({ onEdit, onNewConnection, onEditSsh, onEditRd, onImportRdp, wi
 
                 {objs && !isSqlKind && c.kind !== "kubernetes" && (
                   <>
-                    {objs.tables.filter((o) => tableVisible(c.name, o.name)).map((o) => objNode(o, "pl-12"))}
+                    {objs.tables.filter((o) => objNameVisible(o.name)).map((o) => objNode(o, "pl-12"))}
                     {objs.tables.length === 0 && (
                       <div className="pl-12 pr-3 py-1 text-fg/25 text-xs">{isContainerKind(c.kind) ? t("（空）") : t("無表")}</div>
                     )}
@@ -3152,8 +3245,8 @@ function Sidebar({ onEdit, onNewConnection, onEditSsh, onEditRd, onImportRdp, wi
               onKeyDown={(e) => {
                 if (e.key === "Escape") { if (filter) setFilter(""); else filterRef.current?.blur(); }
               }}
-              placeholder={t("搜尋連線 / 表…")}
-              title={t("搜尋連線或表名稱（Ctrl+F 或 /）")}
+              placeholder={t("搜尋連線 / 表 / 資料庫…")}
+              title={t("搜尋連線、表或資料庫名稱（Ctrl+F 或 /）")}
               className="w-full bg-inset border border-fg/10 rounded pl-7 pr-6 py-1 text-xs outline-none focus:border-accent"
             />
             {filter && (
@@ -3168,8 +3261,11 @@ function Sidebar({ onEdit, onNewConnection, onEditSsh, onEditRd, onImportRdp, wi
       {/* 捲動視窗：普通 block（非 flex），高度由 flex-1 + min-h-0 給定，
           overscroll-contain 讓滾到底時不把捲動傳給主區；pb-2 讓最後一筆不貼齊邊緣。 */}
       <div data-sidebar-scroll="" className="flex-1 min-h-0 overflow-y-auto overscroll-contain pb-2">
-      {q.length >= 2 && searchTarget && (searchBusy || searchHits !== null) && (() => {
-        // 跨資料庫表名搜尋結果（含尚未展開的庫），依資料庫分組。點擊 → 開表 + 樹中展開定位。
+      {(() => {
+        if (q.length < 2 || !searchTarget) return null;
+        // 跨資料庫表名搜尋結果（含尚未展開的庫），依資料庫分組；另外把已載入的資料庫名稱命中列在最上面。
+        const dbHits = (databases[searchTarget.id] ?? []).filter((db) => dbNameMatches(searchTarget, db));
+        if (!searchBusy && searchHits === null && dbHits.length === 0) return null;
         const hits = searchHits ?? [];
         const groups: [string, SearchHit[]][] = [];
         const idx = new Map<string, SearchHit[]>();
@@ -3179,15 +3275,38 @@ function Sidebar({ onEdit, onNewConnection, onEditSsh, onEditRd, onImportRdp, wi
           arr.push(h);
         }
         const capped = hits.length >= 200;
+        const total = hits.length + dbHits.length;
         return (
           <div className="border-b border-fg/10 py-1">
             <div className="px-3 py-1 text-[10px] uppercase tracking-wide text-fg/35 flex items-center gap-1">
               <Icon icon={Search} size={11} className="text-sky-300/80" />
-              <span>{t("跨庫表名")}{hits.length > 0 ? `（${hits.length}${capped ? "+" : ""}）` : ""}</span>
+              <span>{t("跨庫搜尋")}{total > 0 ? `（${total}${capped ? "+" : ""}）` : ""}</span>
               {searchBusy && <Icon icon={Loader2} size={11} className="animate-spin ml-auto text-fg/40" />}
             </div>
-            {!searchBusy && hits.length === 0 && (
-              <div className="px-3 py-1 text-[11px] text-fg/30">{t("查無符合的表")}</div>
+            {!searchBusy && total === 0 && (
+              <div className="px-3 py-1 text-[11px] text-fg/30">{t("查無符合的表或資料庫")}</div>
+            )}
+            {dbHits.length > 0 && (
+              <div>
+                <div className="px-3 py-0.5 text-[10px] text-fg/40 flex items-center gap-1">
+                  <Icon icon={Database} size={10} className="shrink-0" />
+                  <span className="truncate flex-1">{t("資料庫")}</span>
+                  <span className="text-fg/25 tabular-nums">{dbHits.length}</span>
+                </div>
+                {dbHits.map((db) => (
+                  <div key={`db:${db}`} data-search-db={db}
+                    className="flex items-center gap-1.5 pl-6 pr-3 py-1 cursor-pointer hover:bg-fg/5"
+                    onClick={() => {
+                      setActive(searchTarget.id);
+                      selectNode({ type: "database", connId: searchTarget.id, db, kind: searchTarget.kind });
+                      void ensureDbExpanded(searchTarget.id, db);
+                    }}
+                    title={t("資料庫「{name}」（點擊展開並在樹中定位）", { name: dbNodeLabel(searchTarget, db) })}>
+                    <Icon icon={Database} size={12} className="shrink-0 text-sky-300/70" />
+                    <span className="truncate">{dbNodeLabel(searchTarget, db)}</span>
+                  </div>
+                ))}
+              </div>
             )}
             {groups.map(([db, ghits]) => (
               <div key={db}>
@@ -3296,6 +3415,42 @@ function Sidebar({ onEdit, onNewConnection, onEditSsh, onEditRd, onImportRdp, wi
           />
         );
       })}
+      {/* 本機連線：自動偵測到的 shell（PowerShell 7+ / Windows PowerShell / Command Prompt / Git Bash…）。
+          不依賴任何資料庫或 SSH 設定；單擊即開分頁，直接連到該 shell。
+          摺疊 / 展開與區塊標題樣式對齊 SSH 主機（GroupedSection）；位置固定在 SSH 主機上方。 */}
+      {localShells && localShells.shells.length > 0 && (() => {
+        const lq = q.trim().toLowerCase();
+        const allShells = localShells.shells;
+        const shells = allShells.filter((s) =>
+          !lq || s.label.toLowerCase().includes(lq) || s.id.toLowerCase().includes(lq));
+        if (lq && shells.length === 0) return null;
+        const showBody = !localShellsCollapsed || !!lq;
+        return (
+          <div data-local-shells="" className="border-t border-fg/10 py-1">
+            <div
+              className="group px-2 py-1 text-[10px] uppercase tracking-wide text-fg/35 flex items-center gap-1 cursor-pointer select-none"
+              onClick={toggleLocalShellsCollapsed}
+              title={localShellsCollapsed ? t("展開") : t("收合")}
+            >
+              <Icon icon={showBody ? ChevronDown : ChevronRight} size={11} className="text-fg/40 shrink-0" />
+              <Icon icon={SquareTerminal} size={11} className="text-sky-300/80 shrink-0" />
+              <span className="truncate">{t("本機連線")} ({allShells.length})</span>
+            </div>
+            {showBody && shells.map((s) => (
+              <div
+                key={s.id}
+                data-local-shell={s.id}
+                onClick={(e) => { if (e.detail <= 1) onOpenLocalShell(s); }}
+                title={t("開啟 {label} 終端機", { label: s.label })}
+                className="flex items-center gap-1.5 pl-3 pr-2 py-1 cursor-pointer select-none hover:bg-fg/5 text-fg/80"
+              >
+                <Icon icon={SquareTerminal} size={12} className="text-sky-300/70 shrink-0" />
+                <span className="truncate flex-1">{s.label}</span>
+              </div>
+            ))}
+          </div>
+        );
+      })()}
       {/* SSH 主機：獨立於資料庫連線的區塊（不進 DbKind / selectedNode）；雙擊開終端機分頁。 */}
       <SshHostTree
         q={q}
@@ -3962,7 +4117,7 @@ function Sidebar({ onEdit, onNewConnection, onEditSsh, onEditRd, onImportRdp, wi
 }
 
 // ---- 中央主工作區：分頁式（表分頁 + 查詢） ----
-function MainArea({ onNewConnection, onNewSshSession }: { onNewConnection: () => void; onNewSshSession: () => void }) {
+function MainArea({ onNewConnection, onNewSshSession, onNewLocalTerminal }: { onNewConnection: () => void; onNewSshSession: () => void; onNewLocalTerminal: () => void }) {
   const t = useT();
   const { connections, activeId, connectedIds, tabs, activeTabKey, setActiveTab, closeTab, closeAllTabsExcept,
     queryTabs, addQueryTab, closeQueryTab, closeOtherQueryTabs, closeAllQueryTabs,
@@ -4298,7 +4453,7 @@ function MainArea({ onNewConnection, onNewSshSession }: { onNewConnection: () =>
         </button>
         {/* 本機終端機不需要任何連線，永遠可開。 */}
         <button type="button" data-testid="new-local-tab"
-          onClick={() => openLocalTab({ title: t("本機終端機") })}
+          onClick={onNewLocalTerminal}
           title={t("新增本機終端機")}
           aria-label={t("新增本機終端機")}
           className="px-2 py-1.5 text-fg/40 hover:text-fg/80 hover:bg-fg/5 border-r border-fg/10 shrink-0">
@@ -4331,7 +4486,7 @@ function MainArea({ onNewConnection, onNewSshSession }: { onNewConnection: () =>
           資料格 key 隨分頁：page/sorts/filters/edits 是本地 state，不重掛會沿用上一張表的狀態。 */}
       {activeTab ? (
         <TableView key={activeTab.key} tab={activeTab} />
-      ) : activeSsh || activeRd || activeCmp ? null : activeQueryId ? (
+      ) : activeLocal || activeSsh || activeRd || activeCmp ? null : activeQueryId ? (
         <QueryPane key={activeQueryId} tabId={activeQueryId} />
       ) : (
         <div className="flex-1 flex items-center justify-center min-w-0">
@@ -4515,7 +4670,7 @@ function MainArea({ onNewConnection, onNewSshSession }: { onNewConnection: () =>
             const key = localTabMenu.key;
             const tab = localTabs.find((x) => x.key === key);
             const items: [string, () => void][] = [];
-            items.push([t("複製分頁"), () => openLocalTab({ title: tab?.title ?? t("本機終端機") })]);
+            items.push([t("複製分頁"), () => openLocalTab({ title: tab?.title ?? t("本機終端機"), shell: tab?.shell })]);
             items.push([t("重新命名…"), () => {
               void uiPrompt(t("分頁名稱"), { title: t("重新命名分頁"), defaultValue: tab?.title ?? "" }).then((v) => { if (v?.trim()) renameLocalTab(key, v.trim()); });
             }]);
@@ -4542,7 +4697,7 @@ function MainArea({ onNewConnection, onNewSshSession }: { onNewConnection: () =>
       {sshPicker && (
         <MenuPanel x={sshPicker.x} y={sshPicker.y} minW={200} onClose={() => setSshPicker(null)}>
           <button type="button"
-            onClick={() => { setSshPicker(null); openLocalTab({ title: t("本機終端機") }); }}
+            onClick={() => { setSshPicker(null); onNewLocalTerminal(); }}
             className="flex items-center gap-2 w-full text-left px-3 py-1.5 hover:bg-fg/10 text-fg/80">
             <Icon icon={SquareTerminal} size={12} className="text-sky-300/80 shrink-0" />
             <span className="truncate">{t("本機終端機")}</span>
@@ -5815,8 +5970,8 @@ function QueryPane({ tabId = "__query__" }: { tabId?: string }) {
 
   // 片段：傳給編輯器的精簡形（穩定 identity，避免每次 render 重建編輯器 extensions）。
   const editorSnippets = useMemo(
-    () => snippets.map((s) => ({ name: s.name, body: snippetBodyForKind(kind ?? "mysql", s.body), desc: s.desc })),
-    [snippets, kind],
+    () => snippets.map((s) => ({ name: s.name, body: snippetBodyForKind(kind ?? "mysql", s.body), desc: s.desc ? t(s.desc) : s.desc })),
+    [snippets, kind, t],
   );
   // 插入片段到游標處（編輯器）；非 SQL 連線則退而附加到結尾。
   const insertSnippet = (body: string) => {
@@ -6302,22 +6457,21 @@ function QueryPane({ tabId = "__query__" }: { tabId?: string }) {
               <span className="text-[10px] px-1 rounded bg-amber-400/20 text-amber-300/90 shrink-0" title={t("此連線為唯讀模式：擋寫入 / DDL")}>{t("唯讀")}</span>
             )}
             {supportsDbSelect && (
-              <div className="min-w-[8rem] max-w-[13rem] shrink-0">
-                <Select
-                  selectSize="sm"
-                  value={queryDb}
-                  onChange={(e) => changeQueryDb(e.target.value)}
-                  title={t("目前資料庫：{db}（查詢會以 USE / search_path 限定到所選資料庫）", { db: queryDb || (kind === "postgres" ? t("（預設 schema）") : t("（預設資料庫）")) })}
-                  className="text-xs"
-                >
-                  <option value="">{kind === "postgres" ? t("（預設 schema）") : t("（預設資料庫）")}</option>
-                  {/* 確保目前選取值即使尚未載入清單 / 已不在清單也仍顯示 */}
-                  {queryDb && !dbList.includes(queryDb) && <option value={queryDb}>{queryDb}</option>}
-                  {dbList.map((d) => (
-                    <option key={d} value={d}>{d}</option>
-                  ))}
-                </Select>
-              </div>
+              <SearchableSelect
+                className="min-w-[8rem] max-w-[13rem] shrink-0"
+                value={queryDb}
+                options={[
+                  { value: "", label: kind === "postgres" ? t("（預設 schema）") : t("（預設資料庫）") },
+                  // 確保目前選取值即使尚未載入清單 / 已不在清單也仍顯示
+                  ...(queryDb && !dbList.includes(queryDb) ? [{ value: queryDb, label: queryDb }] : []),
+                  ...dbList.map((d) => ({ value: d, label: d })),
+                ]}
+                onChange={changeQueryDb}
+                ariaLabel={t("目前資料庫")}
+                title={t("目前資料庫：{db}（查詢會以 USE / search_path 限定到所選資料庫）", { db: queryDb || (kind === "postgres" ? t("（預設 schema）") : t("（預設資料庫）")) })}
+                searchPlaceholder={t("搜尋資料庫…")}
+                emptyText={t("找不到符合的資料庫")}
+              />
             )}
             {supportsDbSelect && dbList.length > 1 && (
               // 跨庫：勾選的庫會先把結構載進來，`other_db.` 開檔即補。沒勾也能用——

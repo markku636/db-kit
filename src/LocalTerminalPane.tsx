@@ -75,7 +75,7 @@ export default function LocalTerminalPane({ tab, active }: { tab: LocalTab; acti
       publish();
     };
     try {
-      const id = await api.localTermOpen(term.cols, term.rows, ch);
+      const id = await api.localTermOpen(term.cols, term.rows, tab.shell, ch);
       if (gen.current !== g) {
         void api.localTermClose(id).catch(() => undefined);
         return;
@@ -111,7 +111,7 @@ export default function LocalTerminalPane({ tab, active }: { tab: LocalTab; acti
       setStatus("closed");
       term.write(`\r\n\x1b[91m${e?.message ?? String(e)}\x1b[0m\r\n`);
     }
-  }, [active, close, t, publish, tab.key]);
+  }, [active, close, t, publish, tab.key, tab.shell]);
 
   // 分頁被移出 store → 元件卸載 → 一定要關掉後端的 shell，不然會留孤兒行程。
   useEffect(() => close, [close]);
@@ -129,7 +129,7 @@ export default function LocalTerminalPane({ tab, active }: { tab: LocalTab; acti
   const dot = status === "open" ? "bg-success" : status === "connecting" ? "bg-warning animate-pulse" : "bg-danger";
 
   return (
-    <div className="flex-1 flex flex-col min-h-0">
+    <div className={active ? "flex-1 flex flex-col min-w-0 min-h-0" : "hidden"}>
       <div className="flex items-center gap-2 px-2 py-1 border-b border-fg/10 bg-bar text-xs">
         <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dot}`} aria-hidden />
         <span className="text-fg/70 truncate">{tab.title}</span>

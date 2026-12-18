@@ -91,7 +91,7 @@ function statusBadge(e: LibEntry, t: (s: string) => string): { tone: "accent" | 
   if (e.layer === "builtin") return null;
   if (e.builtin) return { tone: "warning", label: t("已修改") };
   if (e.layer === "personal") return { tone: "accent", label: t("自訂") };
-  return { tone: "info", label: e.layerLabel };
+  return { tone: "info", label: t(e.layerLabel) };
 }
 
 /** 這位人設目前被哪些功能用到（和 dbaReview / aiSkills 挑預設的規則一致）。 */
@@ -530,7 +530,7 @@ function EntryEditor({
     const msg =
       below?.layer === "builtin"
         ? t("捨棄你對「{name}」的修改，改回內建預設？所有語言變體一起還原。", { name: entryTitle(entry) })
-        : t("刪除「{layer}」裡的這份覆蓋，改回使用「{below}」的版本？", { layer: entry.layerLabel, below: below?.layerLabel ?? "" });
+        : t("刪除「{layer}」裡的這份覆蓋，改回使用「{below}」的版本？", { layer: t(entry.layerLabel), below: below ? t(below.layerLabel) : "" });
     const ok = await uiConfirm(msg, { title: t("還原預設"), danger: true, confirmText: t("還原") });
     if (ok) await run(() => deleteLibraryEntry(entry.kind, entry.name, entry.layer), t("已還原預設"));
   };
@@ -605,9 +605,9 @@ function EntryEditor({
           <div className="text-sm font-medium text-fg/90">{entryTitle(entry)}</div>
           <span className="font-mono text-[11px] text-fg/50">{entry.name}</span>
           {entry.kind === "prompt" && isDbaReviewTemplate(entry.name) && <HelpButton onClick={() => setHelpOpen(true)} />}
-          {badge ? <Badge tone={badge.tone}>{badge.label}</Badge> : <Badge tone="neutral">{entry.layerLabel}</Badge>}
+          {badge ? <Badge tone={badge.tone}>{badge.label}</Badge> : <Badge tone="neutral">{t(entry.layerLabel)}</Badge>}
           {entry.shadowed.length > 0 && !entry.builtin && (
-            <Badge tone="warning">{t("覆蓋了 {layers}", { layers: entry.shadowed.map((s) => s.layerLabel).join(" / ") })}</Badge>
+            <Badge tone="warning">{t("覆蓋了 {layers}", { layers: entry.shadowed.map((s) => t(s.layerLabel)).join(" / ") })}</Badge>
           )}
           {!editable && (
             <span className="inline-flex items-center gap-1 text-[11px] text-fg/45">
@@ -1087,11 +1087,16 @@ export default function AiLibraryDialog({
   onClose,
   initialTab = "agent",
   initialName = null,
+  embedded = false,
+  onDirtyChange,
 }: {
   open: boolean;
   onClose: () => void;
   initialTab?: Tab;
   initialName?: string | null;
+  /** 嵌進設定右側子頁：不包 Modal，由外層設定對話框保留關閉與未儲存確認。 */
+  embedded?: boolean;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const t = useT();
   const snap = useAiLibrary((s) => s.snapshot);
@@ -1110,8 +1115,11 @@ export default function AiLibraryDialog({
 
   // 編輯器回報有沒有沒存的修改；換項目、換分頁、關對話框前先問一聲。
   const dirtyRef = useRef(false);
-  const onDirtyChange = useCallback((d: boolean) => {
+  const onDirtyChangeProp = useRef(onDirtyChange);
+  onDirtyChangeProp.current = onDirtyChange;
+  const setDirty = useCallback((d: boolean) => {
     dirtyRef.current = d;
+    onDirtyChangeProp.current?.(d);
   }, []);
   const confirmLeave = async () =>
     !dirtyRef.current ||
@@ -1147,7 +1155,7 @@ export default function AiLibraryDialog({
     // 點的就是正在編輯的那一筆（還沒選過時預設選第一筆）→ 什麼都不用做。
     if (nextTab === tab && (name === sel || (name !== null && name === current?.name))) return;
     if (!(await confirmLeave())) return;
-    dirtyRef.current = false;
+    setDirty(false);
     if (nextTab !== tab) setQ("");
     setTab(nextTab);
     setSel(name);
@@ -1169,7 +1177,7 @@ export default function AiLibraryDialog({
             : { description: t("自訂技能"), "dbkit-title": name.trim() },
         body: kind === "agent" ? t("你是……（描述這位 DBA 的專長、審查重點與結論分寸：什麼情況 STOP、什麼情況 CAUTION）") : t("（描述這個技能要模型怎麼做）"),
       });
-      dirtyRef.current = false;
+      setDirty(false);
       setQ("");
       setSel(name.trim());
     } catch (e: any) {
@@ -1197,9 +1205,8 @@ export default function AiLibraryDialog({
     });
   };
 
-  return (
-    <Modal open={open} onClose={() => void close()} title={t("AI 資源庫")} icon={Library} size="full" bodyClassName="p-0" className="h-[82vh]">
-      <div className="flex flex-col h-full min-h-0">
+  const content = (
+      <div className={embedded ? "flex flex-col flex-1 min-h-0" : "flex flex-col h-full min-h-0"}>
         <div className="px-3 pt-3 pb-2 space-y-2 border-b border-fg/10">
           <FlowTabs tabs={tabs} value={tab} onChange={(v) => void go(v)} />
           <div className="flex items-start gap-2">
@@ -1310,7 +1317,7 @@ export default function AiLibraryDialog({
                 entry={current}
                 snap={snap}
                 onJump={(v, name) => void go(v, name ?? null)}
-                onDirtyChange={onDirtyChange}
+                onDirtyChange={setDirty}
               />
             ) : (
               <EmptyState icon={Library} title={t("沒有項目")} />
@@ -1324,6 +1331,11 @@ export default function AiLibraryDialog({
           <div className="px-3 py-1.5 border-t border-fg/10 text-[11px] text-danger">{t("{n} 個錯誤，見下方「檢查結果」。", { n: errCount })}</div>
         )}
       </div>
+  );
+  if (embedded) return content;
+  return (
+    <Modal open={open} onClose={() => void close()} title={t("AI 資源庫")} icon={Library} size="full" bodyClassName="p-0" className="h-[82vh]">
+      {content}
     </Modal>
   );
 }

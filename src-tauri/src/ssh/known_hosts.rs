@@ -39,6 +39,7 @@ impl KnownHostsStore {
     }
 
     /// 指定檔案（測試用）。
+    #[cfg(test)]
     pub fn at(path: PathBuf) -> Self {
         Self { path: Some(path) }
     }

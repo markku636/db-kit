@@ -1907,6 +1907,18 @@ const vi: Catalog = {
   "這一塊套到左邊": "Áp dụng khối này sang trái",
   "儲存失敗：{msg}": "Lưu thất bại: {msg}",
   "已儲存": "Đã lưu",
+  // Dropdown có tìm kiếm "Cơ sở dữ liệu hiện tại" trong tab truy vấn
+  "目前資料庫": "Cơ sở dữ liệu hiện tại",
+  "搜尋資料庫…": "Tìm cơ sở dữ liệu…",
+  "找不到符合的資料庫": "Không tìm thấy cơ sở dữ liệu phù hợp",
+  "本機連線": "Kết nối cục bộ",
+  "開啟 {label} 終端機": "Mở terminal {label}",
+  // Tìm kiếm trên sidebar hỗ trợ tên cơ sở dữ liệu
+  "搜尋連線 / 表 / 資料庫…": "Tìm kết nối / bảng / cơ sở dữ liệu…",
+  "搜尋連線、表或資料庫名稱（Ctrl+F 或 /）": "Tìm tên kết nối, bảng hoặc cơ sở dữ liệu (Ctrl+F hoặc /)",
+  "跨庫搜尋": "Tìm kiếm xuyên cơ sở dữ liệu",
+  "查無符合的表或資料庫": "Không tìm thấy bảng hoặc cơ sở dữ liệu phù hợp",
+  "資料庫「{name}」（點擊展開並在樹中定位）": "Cơ sở dữ liệu “{name}” (nhấp để mở rộng và định vị trong cây)",
 };
 
 export default vi;

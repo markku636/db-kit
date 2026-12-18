@@ -46,15 +46,10 @@ pub fn statement_head(sql: &str) -> &str {
     }
 }
 
-/// 語句（略過前導註解後）的第一個字詞是否為 `kw`（不分大小寫）。
+/// 語句（略過前導註解後）的第一個字詞是否命中任一關鍵字（不分大小寫）。
 ///
 /// 需為**完整字詞**：`select` 不可比中識別字 `selectivity`，但 `select*`、`select(1)`
-/// 這類沒有空白的寫法仍算命中。
-pub fn head_is(sql: &str, kw: &str) -> bool {
-    head_word_is(statement_head(sql), kw)
-}
-
-/// 任一關鍵字命中即為真。只掃一次前導註解，比逐個呼叫 [`head_is`] 省。
+/// 這類沒有空白的寫法仍算命中。只掃一次前導註解。
 pub fn head_is_any(sql: &str, kws: &[&str]) -> bool {
     let head = statement_head(sql);
     kws.iter().any(|kw| head_word_is(head, kw))
@@ -171,23 +166,23 @@ mod tests {
 
     #[test]
     fn head_is_matches_whole_word_case_insensitively() {
-        assert!(head_is("select 1", "select"));
-        assert!(head_is("SeLeCt 1", "select"));
-        assert!(head_is("SELECT(1)", "select"));
-        assert!(head_is("SELECT*FROM t", "select"));
+        assert!(head_is_any("select 1", &["select"]));
+        assert!(head_is_any("SeLeCt 1", &["select"]));
+        assert!(head_is_any("SELECT(1)", &["select"]));
+        assert!(head_is_any("SELECT*FROM t", &["select"]));
         // 不可比中以關鍵字起頭的識別字。
-        assert!(!head_is("selectivity_report()", "select"));
-        assert!(!head_is("describes", "describe"));
+        assert!(!head_is_any("selectivity_report()", &["select"]));
+        assert!(!head_is_any("describes", &["describe"]));
     }
 
     #[test]
     fn head_is_handles_desc_abbreviation() {
         // issue #6：DESC 是 DESCRIBE 的縮寫，前綴比對認不得，必須各自列為關鍵字。
-        assert!(head_is("DESC users", "desc"));
-        assert!(head_is("desc mydb.users", "desc"));
-        assert!(head_is("DESCRIBE users", "describe"));
+        assert!(head_is_any("DESC users", &["desc"]));
+        assert!(head_is_any("desc mydb.users", &["desc"]));
+        assert!(head_is_any("DESCRIBE users", &["describe"]));
         // DESC 的清單比對不可誤傷 DESCRIBE 以外的字。
-        assert!(!head_is("description_of()", "desc"));
+        assert!(!head_is_any("description_of()", &["desc"]));
     }
 
     #[test]
@@ -199,7 +194,7 @@ mod tests {
     #[test]
     fn head_is_tolerates_non_ascii_start() {
         // 開頭是中文（多位元組）時 get(..len) 會落在非字元邊界，必須回 false 而非 panic。
-        assert!(!head_is("這不是 SQL", "select"));
+        assert!(!head_is_any("這不是 SQL", &["select"]));
     }
 
     #[test]

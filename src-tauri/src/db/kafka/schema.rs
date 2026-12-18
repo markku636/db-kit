@@ -177,7 +177,7 @@ impl SchemaRegistry {
             ));
         }
         let schema = apache_avro::Schema::parse_str(&resp.schema)
-            .map_err(|e| AppError::Query(format!("解析 Avro schema 失敗：{e}")))?;
+            .map_err(|e| AppError::Query(tf!("解析 Avro schema 失敗：{e}", e = e)))?;
         let entry = (resp.id, Arc::new(schema));
         self.subject_cache
             .lock()
@@ -189,7 +189,7 @@ impl SchemaRegistry {
     /// 先以快取 schema 編碼；失敗（可能 schema 已演進）即重抓 latest 再試一次。
     pub async fn encode_json(&self, subject: &str, json_text: &str) -> AppResult<Vec<u8>> {
         let jv: serde_json::Value = serde_json::from_str(json_text)
-            .map_err(|e| AppError::Query(format!("value 非合法 JSON：{e}")))?;
+            .map_err(|e| AppError::Query(tf!("value 非合法 JSON：{e}", e = e)))?;
         for attempt in 0..2 {
             let (id, schema) = self.latest_avro_schema(subject, attempt == 1).await?;
             let av = apache_avro::types::Value::from(jv.clone());
@@ -199,7 +199,7 @@ impl SchemaRegistry {
                     if attempt == 0 {
                         continue; // 可能 schema 演進 → 重抓再試
                     }
-                    return Err(AppError::Query(format!("JSON 無法套入 Avro schema：{e}")));
+                    return Err(AppError::Query(tf!("JSON 無法套入 Avro schema：{e}", e = e)));
                 }
             };
             match apache_avro::to_avro_datum(&schema, resolved) {
@@ -214,7 +214,7 @@ impl SchemaRegistry {
                     if attempt == 0 {
                         continue;
                     }
-                    return Err(AppError::Query(format!("Avro 編碼失敗：{e}")));
+                    return Err(AppError::Query(tf!("Avro 編碼失敗：{e}", e = e)));
                 }
             }
         }
@@ -305,7 +305,7 @@ impl SchemaRegistry {
             if is_subject_not_found(&body) {
                 return Ok((true, vec![]));
             }
-            return Err(AppError::Query(format!("相容性檢查失敗（HTTP 404）：{body}")));
+            return Err(AppError::Query(tf!("相容性檢查失敗（HTTP 404）：{body}", body = body)));
         }
         let resp = check_sr_status(resp).await?;
         let r: Resp = resp.json().await.map_err(query_err)?;
@@ -546,7 +546,7 @@ impl SchemaRegistry {
                         }
                     }
                 }
-                Some((format!("(avro schema id {id}，解碼失敗)"), "avro".to_string(), id))
+                Some((tf!("(avro schema id {id}，解碼失敗)", id = id), "avro".to_string(), id))
             }
             ParsedSchema::Proto(pool, root) => {
                 // wire：0x00 + id(4) + message-indexes(zigzag varint) + protobuf payload。
@@ -557,12 +557,12 @@ impl SchemaRegistry {
                 });
                 match decoded {
                     Some(json) => Some((json, "protobuf".to_string(), id)),
-                    None => Some((format!("(protobuf schema id {id}，未解碼)"), "protobuf".to_string(), id)),
+                    None => Some((tf!("(protobuf schema id {id}，未解碼)", id = id), "protobuf".to_string(), id)),
                 }
             }
             ParsedSchema::None => {
                 let enc = cached.schema_type.to_lowercase();
-                Some((format!("({enc} schema id {id}，未解碼)"), enc, id))
+                Some((tf!("({enc} schema id {id}，未解碼)", enc = enc, id = id), enc, id))
             }
         }
     }

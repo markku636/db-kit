@@ -474,29 +474,29 @@ pub fn split_value_only(col: &str) -> (&str, bool) {
 pub fn validate(file: &TestFile) -> Vec<String> {
     let mut errs = Vec::new();
     if file.version != 1 {
-        errs.push(format!("version 必須是 1（實得 {}）", file.version));
+        errs.push(tf!("version 必須是 1（實得 {v}）", v = file.version));
     }
     if file.scenarios.is_empty() {
-        errs.push("scenarios 不可為空".into());
+        errs.push(t!("scenarios 不可為空").into());
     }
     let mut seen = std::collections::HashSet::new();
     for sc in &file.scenarios {
         if !seen.insert(sc.id.as_str()) {
-            errs.push(format!("scenario id 重複：{}", sc.id));
+            errs.push(tf!("scenario id 重複：{id}", id = sc.id));
         }
         for f in &sc.use_fixtures {
             if !file.fixtures.contains_key(f) {
-                errs.push(format!("scenario {}：use 的 fixture「{f}」不存在", sc.id));
+                errs.push(tf!("scenario {id}：use 的 fixture「{f}」不存在", id = sc.id, f = f));
             }
         }
         let mut case_names = std::collections::HashSet::new();
         for c in &sc.cases {
             if !case_names.insert(c.name.as_str()) {
-                errs.push(format!("scenario {}：case 名稱重複：{}", sc.id, c.name));
+                errs.push(tf!("scenario {id}：case 名稱重複：{name}", id = sc.id, name = c.name));
             }
         }
         if sc.steps.is_empty() && sc.use_fixtures.is_empty() {
-            errs.push(format!("scenario {}：沒有任何步驟", sc.id));
+            errs.push(tf!("scenario {id}：沒有任何步驟", id = sc.id));
         }
         for (i, st) in sc.steps.iter().enumerate() {
             validate_step(&sc.id, i, st, &mut errs);
@@ -515,43 +515,43 @@ fn validate_step(owner: &str, i: usize, st: &Step, errs: &mut Vec<String>) {
     match st {
         Step::Call(c) => {
             if c.call.trim().is_empty() {
-                errs.push(format!("{owner} / {label}：call 不可為空"));
+                errs.push(tf!("{owner} / {label}：call 不可為空", owner = owner, label = label));
             }
             if c.expect.is_some() && c.expect_error.is_some() {
-                errs.push(format!("{owner} / {label}：expect 與 expect_error 不可並存"));
+                errs.push(tf!("{owner} / {label}：expect 與 expect_error 不可並存", owner = owner, label = label));
             }
         }
         Step::Insert(s) => {
             if s.rows.is_empty() {
-                errs.push(format!("{owner} / {label}：insert 至少要一列"));
+                errs.push(tf!("{owner} / {label}：insert 至少要一列", owner = owner, label = label));
             }
         }
         Step::Query(q) => {
             if q.query.trim().is_empty() {
-                errs.push(format!("{owner} / {label}：query 不可為空"));
+                errs.push(tf!("{owner} / {label}：query 不可為空", owner = owner, label = label));
             }
             if q.expect_error.is_some() && !q.expect.is_empty() {
-                errs.push(format!("{owner} / {label}：expect 與 expect_error 不可並存"));
+                errs.push(tf!("{owner} / {label}：expect 與 expect_error 不可並存", owner = owner, label = label));
             }
         }
         Step::Sql(s) => {
             if s.sql.trim().is_empty() {
-                errs.push(format!("{owner} / {label}：sql 不可為空"));
+                errs.push(tf!("{owner} / {label}：sql 不可為空", owner = owner, label = label));
             }
         }
         Step::Compare(c) => {
             if c.compare.len() != 2 {
-                errs.push(format!("{owner} / {label}：compare 需要恰好兩個符號"));
+                errs.push(tf!("{owner} / {label}：compare 需要恰好兩個符號", owner = owner, label = label));
             }
             for s in &c.compare {
                 if reference_name(&Value::String(s.clone())).is_none() {
-                    errs.push(format!("{owner} / {label}：compare 的「{s}」不是 <<符號"));
+                    errs.push(tf!("{owner} / {label}：compare 的「{s}」不是 <<符號", owner = owner, label = label, s = s));
                 }
             }
         }
         Step::Snapshot(s) => {
             if s.snapshot.is_empty() {
-                errs.push(format!("{owner} / {label}：snapshot 至少要一張表"));
+                errs.push(tf!("{owner} / {label}：snapshot 至少要一張表", owner = owner, label = label));
             }
         }
     }

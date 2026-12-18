@@ -41,8 +41,6 @@ pub struct SshConnInfo {
 /// 一條已認證的連線。
 pub struct SshConn {
     pub id: String,
-    /// `user@host`，log 用。
-    pub label: String,
     pub info: SshConnInfo,
     pub origin: TargetOrigin,
     /// 終端選項（TERM / env / 啟動指令）：`ssh_term_open` 沒有選項參數，從這裡取。
@@ -61,7 +59,6 @@ impl SshConn {
     pub fn new(id: String, t: &auth::SshTarget, c: auth::Connected) -> Self {
         Self {
             id: id.clone(),
-            label: t.label(),
             info: SshConnInfo {
                 conn_id: id,
                 host: t.host.clone(),
@@ -354,6 +351,7 @@ impl SshRuntime {
     }
 
     /// 目前有沒有待答提示（測試 / 除錯用）。
+    #[cfg(test)]
     pub fn pending_prompts(&self) -> usize {
         self.prompts.lock().len()
     }

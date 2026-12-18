@@ -90,7 +90,7 @@ unsafe fn run_acl_blocking(
     };
     let opts = AdminOpts(rd::rd_kafka_AdminOptions_new(rk, admin_op));
     if opts.0.is_null() {
-        return Err(AppError::Query("AdminOptions_new 失敗".into()));
+        return Err(AppError::Query(t!("AdminOptions_new 失敗").into()));
     }
     let mut errbuf = [0i8; 512];
     rd::rd_kafka_AdminOptions_set_request_timeout(opts.0, 15_000, errbuf.as_mut_ptr(), errbuf.len());
@@ -117,7 +117,7 @@ unsafe fn run_acl_blocking(
     // 等結果事件。
     let ev = Event(rd::rd_kafka_queue_poll(queue.0, 20_000));
     if ev.0.is_null() {
-        return Err(AppError::Query("ACL 操作逾時".into()));
+        return Err(AppError::Query(t!("ACL 操作逾時").into()));
     }
     let err = rd::rd_kafka_event_error(ev.0);
     if err as u32 != 0 {
@@ -136,7 +136,7 @@ unsafe fn run_acl_blocking(
                 let e = rd::rd_kafka_acl_result_error(*arr.add(i));
                 if !e.is_null() && rd::rd_kafka_error_code(e) as u32 != 0 {
                     let m = cstr_to_string(rd::rd_kafka_error_string(e));
-                    return Err(AppError::Query(format!("建立 ACL 失敗：{m}")));
+                    return Err(AppError::Query(tf!("建立 ACL 失敗：{m}", m = m)));
                 }
             }
             Ok(inputs.to_vec()) // 成功回傳輸入
@@ -161,7 +161,7 @@ unsafe fn run_acl_blocking(
                 let e = rd::rd_kafka_DeleteAcls_result_response_error(resp);
                 if !e.is_null() && rd::rd_kafka_error_code(e) as u32 != 0 {
                     let m = cstr_to_string(rd::rd_kafka_error_string(e));
-                    return Err(AppError::Query(format!("刪除 ACL 失敗：{m}")));
+                    return Err(AppError::Query(tf!("刪除 ACL 失敗：{m}", m = m)));
                 }
                 let mut mcnt = 0usize;
                 let matching = rd::rd_kafka_DeleteAcls_result_response_matching_acls(resp, &mut mcnt);
@@ -198,9 +198,9 @@ unsafe fn build_binding(
         rd::rd_kafka_AclBinding_new(restype, name, pattern, principal, host, op, perm, errbuf.as_mut_ptr(), errbuf.len())
     };
     if ptr.is_null() {
-        return Err(AppError::Query(format!(
-            "AclBinding 建立失敗：{}",
-            cstr_to_string(errbuf.as_ptr())
+        return Err(AppError::Query(tf!(
+            "AclBinding 建立失敗：{err}",
+            err = cstr_to_string(errbuf.as_ptr())
         )));
     }
     Ok(ptr)
@@ -209,7 +209,7 @@ unsafe fn build_binding(
 /// 含 NUL 的字串轉 CString 會失敗；先前 unwrap_or_default() 會把它變成空字串，
 /// filter 就等於「萬用」，可能誤刪 ACL。改成明確報錯。
 fn to_cstring(s: &str) -> AppResult<CString> {
-    CString::new(s).map_err(|_| AppError::Query("ACL 欄位含 NUL 位元組，無法傳給 librdkafka".into()))
+    CString::new(s).map_err(|_| AppError::Query(t!("ACL 欄位含 NUL 位元組，無法傳給 librdkafka").into()))
 }
 
 /// 空字串 + filter → NULL；否則配 CString 回其指標。
@@ -246,9 +246,9 @@ unsafe fn cstr_to_string(p: *const c_char) -> String {
 fn map_acl_error(code: i32, msg: &str) -> String {
     // RD_KAFKA_RESP_ERR_SECURITY_DISABLED = -139（librdkafka 內部碼）；用訊息判斷更穩。
     if msg.contains("SECURITY_DISABLED") || code == -139 {
-        return "叢集未啟用授權器（authorizer），無法管理 ACL".to_string();
+        return t!("叢集未啟用授權器（authorizer），無法管理 ACL").to_string();
     }
-    format!("ACL 操作失敗：{msg}")
+    tf!("ACL 操作失敗：{msg}", msg = msg)
 }
 
 // ---- 字串 ↔ C enum 映射 ----

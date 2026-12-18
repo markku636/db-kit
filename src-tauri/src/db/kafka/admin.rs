@@ -135,7 +135,7 @@ impl KafkaDriver {
                 .topics()
                 .iter()
                 .find(|t| t.name() == topic)
-                .ok_or_else(|| AppError::Query(format!("找不到主題 {topic}")))?;
+                .ok_or_else(|| AppError::Query(tf!("找不到主題 {topic}", topic = topic)))?;
             let mut out = Vec::with_capacity(t.partitions().len());
             for p in t.partitions() {
                 let (low, high) = meta
@@ -274,7 +274,7 @@ impl KafkaDriver {
             .map_err(query_err)?;
         let mut base: Vec<(String, String)> = Vec::new();
         for r in res {
-            let cr = r.map_err(|e| AppError::Query(format!("讀取設定失敗：{e}")))?;
+            let cr = r.map_err(|e| AppError::Query(tf!("讀取設定失敗：{e}", e = e)))?;
             for entry in cr.entries {
                 if !matches!(entry.source, ConfigSource::DynamicTopic) {
                     continue;
@@ -303,7 +303,7 @@ impl KafkaDriver {
             .map_err(query_err)?;
         for r in res {
             if let Err((_, code)) = r {
-                return Err(AppError::Query(format!("設定變更失敗：{code}")));
+                return Err(AppError::Query(tf!("設定變更失敗：{code}", code = code)));
             }
         }
         Ok(())
@@ -321,7 +321,7 @@ impl KafkaDriver {
                 .topics()
                 .iter()
                 .find(|t| t.name() == topic_owned)
-                .ok_or_else(|| AppError::Query(format!("找不到主題 {topic_owned}")))?;
+                .ok_or_else(|| AppError::Query(tf!("找不到主題 {topic_owned}", topic_owned = topic_owned)))?;
             Ok::<usize, AppError>(t.partitions().len())
         })
         .await
@@ -404,7 +404,7 @@ impl KafkaDriver {
                 .topics()
                 .iter()
                 .find(|t| t.name() == topic_owned)
-                .ok_or_else(|| AppError::Query(format!("找不到主題 {topic_owned}")))?;
+                .ok_or_else(|| AppError::Query(tf!("找不到主題 {topic_owned}", topic_owned = topic_owned)))?;
             let mut ids: Vec<i32> = t.partitions().iter().map(|p| p.id()).collect();
             if let Some(sel) = sel {
                 ids.retain(|i| sel.contains(i));
@@ -571,7 +571,7 @@ fn describe_group_blocking(
         .groups()
         .iter()
         .find(|g| g.name() == group)
-        .ok_or_else(|| AppError::Query(format!("找不到群組 {group}")))?;
+        .ok_or_else(|| AppError::Query(tf!("找不到群組 {group}", group = group)))?;
     let state = g.state().to_string();
 
     // 聚合所有成員的指派 TP。
@@ -650,7 +650,7 @@ fn resolve_reset_plan(
         .topics()
         .iter()
         .find(|t| t.name() == reset.topic)
-        .ok_or_else(|| AppError::Query(format!("找不到主題 {}", reset.topic)))?;
+        .ok_or_else(|| AppError::Query(tf!("找不到主題 {topic}", topic = reset.topic)))?;
     let mut pids: Vec<i32> = topic_md.partitions().iter().map(|p| p.id()).collect();
     if let Some(sel) = &reset.partitions {
         if !sel.is_empty() {

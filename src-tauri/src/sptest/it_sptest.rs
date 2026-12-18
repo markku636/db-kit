@@ -412,7 +412,7 @@ async fn inspect_finds_write_targets_and_signature() {
         let sig = super::inspect::routine_sig(&mgr, &t.conn_id, kind, &t.database, "usp_adjust_credit").await.unwrap();
         assert_eq!(sig.params.len(), 3, "{kind:?}: {sig:?}");
         assert!(sig.params[2].mode.is_output(), "{kind:?}: {sig:?}");
-        assert!(sig.find_param("NewBalance").is_some());
+        assert!(sig.params.iter().any(|p| super::inspect::norm_param(&p.name) == super::inspect::norm_param("NewBalance")));
         let f = super::inspect::routine_sig(&mgr, &t.conn_id, kind, &t.database, "usp_place_order").await.unwrap();
         if kind == DbKind::Postgres {
             assert_eq!(f.kind, super::inspect::RoutineKind::Function);

@@ -119,7 +119,7 @@ pub fn script_text(script: &SyncScript) -> String {
         out.push_str(";\n\n");
     }
     if !script.skipped.is_empty() {
-        out.push_str("-- 未能自動產生的變更：\n");
+        out.push_str(&format!("-- {}\n", t!("未能自動產生的變更：")));
         for s in &script.skipped {
             out.push_str(&format!("-- * {s}\n"));
         }

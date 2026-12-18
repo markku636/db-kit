@@ -10,6 +10,7 @@ use tauri::{AppHandle, Emitter, State};
 
 use super::AppState;
 use crate::error::AppResult;
+use crate::local_terminal::{LocalShellList, LocalTerm};
 use crate::ssh::terminal::{decode_b64_input, TermEvent, TermSink};
 
 #[derive(Clone, Serialize)]
@@ -19,13 +20,21 @@ pub struct LocalTermExit {
     pub signal: Option<String>,
 }
 
-/// 開一個本機 shell。輸出走 `on_output`（`InvokeResponseBody::Raw` → 前端 ArrayBuffer）。
+/// 偵測本機可用的 shell（PATH / 常見安裝目錄 / 環境變數），供側欄「本機連線」列出。
+#[tauri::command]
+pub async fn local_term_shells() -> AppResult<LocalShellList> {
+    Ok(crate::local_terminal::shell_list())
+}
+
+/// 開一個本機 shell（`shell` = `local_term_shells` 的 id；null/省略 = 預設）。
+/// 輸出走 `on_output`（`InvokeResponseBody::Raw` → 前端 ArrayBuffer）。
 #[tauri::command]
 pub async fn local_term_open(
     app: AppHandle,
     state: State<'_, AppState>,
     cols: u32,
     rows: u32,
+    shell: Option<String>,
     on_output: Channel<InvokeResponseBody>,
 ) -> AppResult<String> {
     let term_id = uuid::Uuid::new_v4().to_string();
@@ -44,7 +53,7 @@ pub async fn local_term_open(
             }
         })
     };
-    let term = crate::local_terminal::LocalTerm::open(cols, rows, sink)?;
+    let term = LocalTerm::open(cols, rows, shell, sink)?;
     state.local.insert(term_id.clone(), term)?;
     Ok(term_id)
 }
