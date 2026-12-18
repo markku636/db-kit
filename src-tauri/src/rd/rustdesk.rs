@@ -251,8 +251,6 @@ pub struct Connected {
     pub size: (u16, u16),
     /// 跟對方之間有加密（經 ID 伺服器、驗過對方公鑰時）。
     pub secure: bool,
-    /// `ip`（Direct IP）/ `direct`（打洞直連）/ `lan` / `relay`（經中繼伺服器）。
-    pub route: String,
     /// 有問雙重驗證碼時，最後送出的那個有沒有勾「信任這台裝置」（呼叫端照這個記下 / 拿掉）；沒問 = None。
     pub trusted_2fa: Option<bool>,
 }
@@ -321,7 +319,6 @@ where
             hello: l.hello,
             size: l.size,
             secure: l.secure,
-            route: l.route,
             trusted_2fa: l.trusted_2fa,
         }),
         Err(e) => {
@@ -336,6 +333,7 @@ struct LoggedIn {
     hello: Vec<u8>,
     size: (u16, u16),
     secure: bool,
+    #[cfg_attr(not(test), allow(dead_code))]
     route: String,
     answered: Option<AuthAnswer>,
     trusted_2fa: Option<bool>,

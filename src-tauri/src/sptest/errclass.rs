@@ -31,20 +31,6 @@ impl ErrorClass {
             ErrorClass::Other => "other",
         }
     }
-
-    pub fn parse(s: &str) -> Option<ErrorClass> {
-        Some(match s.trim().to_ascii_lowercase().as_str() {
-            "constraint_violation" | "constraint" => ErrorClass::ConstraintViolation,
-            "not_null" => ErrorClass::NotNull,
-            "conversion" => ErrorClass::Conversion,
-            "divide_by_zero" => ErrorClass::DivideByZero,
-            "user_raised" | "user" => ErrorClass::UserRaised,
-            "not_found" => ErrorClass::NotFound,
-            "timeout" => ErrorClass::Timeout,
-            "other" => ErrorClass::Other,
-            _ => return None,
-        })
-    }
 }
 
 /// 依引擎把（錯誤號, SQLSTATE）對到類別。PG 只有 SQLSTATE；MSSQL 只有錯誤號；MySQL 兩者都有，
@@ -121,19 +107,20 @@ mod tests {
     }
 
     #[test]
-    fn roundtrip_names() {
-        for c in [
-            ErrorClass::ConstraintViolation,
-            ErrorClass::NotNull,
-            ErrorClass::Conversion,
-            ErrorClass::DivideByZero,
-            ErrorClass::UserRaised,
-            ErrorClass::NotFound,
-            ErrorClass::Timeout,
-            ErrorClass::Other,
+    fn serde_roundtrip_names() {
+        for (c, name) in [
+            (ErrorClass::ConstraintViolation, "\"constraint_violation\""),
+            (ErrorClass::NotNull, "\"not_null\""),
+            (ErrorClass::Conversion, "\"conversion\""),
+            (ErrorClass::DivideByZero, "\"divide_by_zero\""),
+            (ErrorClass::UserRaised, "\"user_raised\""),
+            (ErrorClass::NotFound, "\"not_found\""),
+            (ErrorClass::Timeout, "\"timeout\""),
+            (ErrorClass::Other, "\"other\""),
         ] {
-            assert_eq!(ErrorClass::parse(c.as_str()), Some(c));
+            assert_eq!(c.as_str(), name.trim_matches('"'));
+            assert_eq!(serde_json::to_string(&c).unwrap(), name);
+            assert_eq!(serde_json::from_str::<ErrorClass>(name).unwrap(), c);
         }
-        assert_eq!(ErrorClass::parse("nope"), None);
     }
 }

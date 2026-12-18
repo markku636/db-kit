@@ -2257,8 +2257,14 @@ mod tests {
         enum Payload { One(RedisImportKey), Many(Vec<RedisImportKey>) }
         let one = r#"{"key":"k","type":"string","ttl":60,"value":"v","partial":false}"#;
         let arr = format!("[{one}]");
-        assert!(serde_json::from_str::<Payload>(one).is_ok());
-        assert!(serde_json::from_str::<Payload>(&arr).is_ok());
+        match serde_json::from_str::<Payload>(one).unwrap() {
+            Payload::One(k) => assert_eq!(k.key, "k"),
+            Payload::Many(_) => panic!("預期單筆匯出"),
+        }
+        match serde_json::from_str::<Payload>(&arr).unwrap() {
+            Payload::Many(v) => assert_eq!(v.len(), 1),
+            Payload::One(_) => panic!("預期陣列匯出"),
+        }
     }
 
     #[test]

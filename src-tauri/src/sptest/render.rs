@@ -55,10 +55,6 @@ impl Symbols {
         self.map.get(name)
     }
 
-    pub fn names(&self) -> impl Iterator<Item = &String> {
-        self.map.keys()
-    }
-
     /// 純量符號的字串形式（結果集符號不算）。存進每步輸出，供基線 / 差分比對把值換回符號名。
     pub fn scalars(&self) -> BTreeMap<String, String> {
         self.map

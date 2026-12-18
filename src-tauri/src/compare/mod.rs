@@ -16,10 +16,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use parking_lot::Mutex;
-use serde::{Deserialize, Serialize};
-
-use crate::error::AppResult;
-use crate::manager::ConnectionManager;
+use serde::Serialize;
 
 pub mod data;
 pub mod ddl;
@@ -73,11 +70,6 @@ pub fn cancel(run_id: &str) -> bool {
     }
 }
 
-/// 目前是否有這個 run 在跑（供 GUI 防止重複開跑）。
-pub fn is_running(run_id: &str) -> bool {
-    RUNS.lock().iter().any(|(id, _)| id == run_id)
-}
-
 // ---------------------------------------------------------------------------
 // 進度事件（結構擷取與資料比對共用同一個 payload；GUI 以 `compare-progress` 事件廣播）
 // ---------------------------------------------------------------------------
@@ -102,36 +94,6 @@ pub struct CompareProgress {
 
 pub type ProgressFn<'a> = &'a (dyn Fn(CompareProgress) + Send + Sync);
 
-// ---------------------------------------------------------------------------
-// 結構比對的「一側」：即時連線或快照檔
-// ---------------------------------------------------------------------------
-
-/// 結構比對的來源 / 目標。GUI 與 CLI 共用：兩側皆可為即時連線或快照檔，
-/// 即時 vs 快照、快照 vs 快照都自然成立；同步 / 套用僅在目標為 `Live` 時可行。
-#[derive(Debug, Clone, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum SchemaSide {
-    Live { id: String, database: String },
-    Snapshot { path: String },
-}
-
-/// 把一側解析成 `DbSchema`：即時連線走 `schema::capture`，快照檔走 `snapshot::load`。
-pub async fn resolve_side(
-    manager: &ConnectionManager,
-    side: &SchemaSide,
-    opts: &schema::CaptureOptions,
-) -> AppResult<schema::DbSchema> {
-    match side {
-        SchemaSide::Live { id, database } => {
-            let label = format!("{id} / {database}");
-            schema::capture(manager, id, database, &label, opts, None).await
-        }
-        SchemaSide::Snapshot { path } => {
-            Ok(snapshot::load(std::path::Path::new(path)).await?.schema)
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -140,22 +102,11 @@ mod tests {
     fn registry_cancel_and_guard_drop() {
         {
             let g = register("cmp-test-1");
-            assert!(is_running("cmp-test-1"));
             assert!(!g.flag.load(Ordering::Relaxed));
             assert!(cancel("cmp-test-1"));
             assert!(g.flag.load(Ordering::Relaxed));
         }
         // guard drop 後自動註銷。
-        assert!(!is_running("cmp-test-1"));
         assert!(!cancel("cmp-test-1"));
-    }
-
-    #[test]
-    fn schema_side_deserializes_tagged() {
-        let s: SchemaSide =
-            serde_json::from_str(r#"{"type":"live","id":"c1","database":"shop"}"#).unwrap();
-        assert!(matches!(s, SchemaSide::Live { .. }));
-        let s: SchemaSide = serde_json::from_str(r#"{"type":"snapshot","path":"a.json"}"#).unwrap();
-        assert!(matches!(s, SchemaSide::Snapshot { .. }));
     }
 }

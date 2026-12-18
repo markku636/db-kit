@@ -57,7 +57,6 @@ impl BatchOutcome {
 
 #[async_trait]
 pub trait EngineSession: Send {
-    fn kind(&self) -> DbKind;
     /// 送一批 SQL（MSSQL 可多句；PG / MySQL 建議一句），收回所有結果集。`cap` = 每集列數上限（0 = 不限）。
     async fn batch(&mut self, sql: &str, cap: usize) -> BatchOutcome;
 }
@@ -67,8 +66,8 @@ pub async fn open(mgr: &ConnectionManager, id: &str) -> AppResult<Box<dyn Engine
     match mgr.kind(id)? {
         DbKind::Mssql => Ok(Box::new(MssqlSession { client: mgr.mssql_driver(id)?.dedicated_client().await? })),
         DbKind::Postgres => Ok(Box::new(PgSession { conn: mgr.postgres_driver(id)?.dedicated_connection().await? })),
-        kind @ (DbKind::Mysql | DbKind::Mariadb) => {
-            Ok(Box::new(MysqlSession { kind, conn: mgr.mysql_driver(id)?.dedicated_connection().await? }))
+        DbKind::Mysql | DbKind::Mariadb => {
+            Ok(Box::new(MysqlSession { conn: mgr.mysql_driver(id)?.dedicated_connection().await? }))
         }
         other => Err(AppError::Unsupported(tf!("預存程序測試尚不支援 {kind}", kind = format!("{other:?}")))),
     }
@@ -91,10 +90,6 @@ fn mssql_err(e: tiberius::error::Error) -> DbErr {
 
 #[async_trait]
 impl EngineSession for MssqlSession {
-    fn kind(&self) -> DbKind {
-        DbKind::Mssql
-    }
-
     async fn batch(&mut self, sql: &str, cap: usize) -> BatchOutcome {
         use futures::TryStreamExt;
         let mut out = BatchOutcome::default();
@@ -163,10 +158,6 @@ pub struct PgSession {
 
 #[async_trait]
 impl EngineSession for PgSession {
-    fn kind(&self) -> DbKind {
-        DbKind::Postgres
-    }
-
     async fn batch(&mut self, sql: &str, cap: usize) -> BatchOutcome {
         use futures::StreamExt;
         use sqlx::{Column, Executor, Row};
@@ -206,16 +197,11 @@ impl EngineSession for PgSession {
 }
 
 pub struct MysqlSession {
-    kind: DbKind,
     conn: sqlx::MySqlConnection,
 }
 
 #[async_trait]
 impl EngineSession for MysqlSession {
-    fn kind(&self) -> DbKind {
-        self.kind
-    }
-
     async fn batch(&mut self, sql: &str, cap: usize) -> BatchOutcome {
         use futures::StreamExt;
         use sqlx::{Column, Executor, Row};

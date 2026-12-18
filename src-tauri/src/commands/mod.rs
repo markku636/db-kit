@@ -2245,15 +2245,14 @@ pub async fn redis_monitor_start(
     let id2 = id.clone();
     let handle = tauri::async_runtime::spawn(async move {
         use futures::StreamExt;
-        let conn = match client.get_async_connection().await {
-            Ok(c) => c,
+        let mut monitor = match client.get_async_monitor().await {
+            Ok(m) => m,
             Err(e) => {
                 let _ = app2.emit("redis-monitor-error", format!("{id2}: {e}"));
                 let _ = app2.emit("redis-monitor-ended", id2.clone());
                 return;
             }
         };
-        let mut monitor = conn.into_monitor();
         if let Err(e) = monitor.monitor().await {
             let _ = app2.emit("redis-monitor-error", format!("{id2}: {e}"));
             let _ = app2.emit("redis-monitor-ended", id2.clone());

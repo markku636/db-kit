@@ -522,7 +522,6 @@ mod rustdesk {
         let key = std::env::var("DBKIT_RUSTDESK_IT_KEY").expect("DBKIT_RUSTDESK_IT_KEY");
         let c = r::connect(&id_params(&key), Duration::from_secs(60), no_ask, no_2fa).await.expect("登入");
         assert!(c.secure, "驗過對方公鑰 → 加密");
-        assert!(["relay", "direct", "lan"].contains(&c.route.as_str()), "{}", c.route);
         assert!(c.size.0 > 0 && c.size.1 > 0, "{:?}", c.size);
     }
 

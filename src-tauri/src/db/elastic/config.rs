@@ -133,7 +133,6 @@ pub fn build_params(cfg: &ConnectionConfig) -> AppResult<EsClientParams> {
 mod tests {
     use super::*;
     use base64::engine::general_purpose::STANDARD;
-    use base64::Engine as _;
 
     #[test]
     fn decode_cloud_id_extracts_host_and_es_uuid() {

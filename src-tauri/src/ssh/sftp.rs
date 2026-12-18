@@ -103,10 +103,6 @@ impl TreePlan {
         self.dirs.len() + self.files.len()
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.dirs.is_empty() && self.files.is_empty()
-    }
-
     /// 把一棵子樹併進來，放在 `name` 這一段底下（批次傳輸：每個選取的資料夾是結果裡的一個子資料夾）。
     pub fn absorb(&mut self, name: &str, sub: TreePlan) {
         let prefixed = |seg: Vec<String>| std::iter::once(name.to_string()).chain(seg).collect::<Vec<_>>();
@@ -1341,7 +1337,7 @@ mod tests {
             skipped: 1,
         };
         let mut plan = TreePlan::default();
-        assert!(plan.is_empty());
+        assert!(plan.dirs.is_empty() && plan.files.is_empty());
         plan.files.push(("/r/notes.txt".into(), vec!["notes.txt".into()], 5));
         plan.absorb("site", sub);
         assert_eq!(plan.dirs, vec![vec!["site".to_string()], vec!["site".to_string(), "css".to_string()]]);
